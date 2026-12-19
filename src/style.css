@@ -354,6 +354,15 @@ body.has-route-bar .maplibregl-ctrl-bottom-left, body.has-route-bar .maplibregl-
 .wx-legend span { display: flex; align-items: center; gap: 5px; }
 .wx-legend i { width: 9px; height: 9px; border-radius: 50%; }
 
+.fuel-pop { min-width: 200px; display: flex; flex-direction: column; gap: 6px; }
+.fp-title { font-weight: 800; font-size: 15px; color: var(--navy); }
+:root.dark .fp-title { color: #fff; }
+.fp-sub, .fp-note { font-size: 11.5px; color: var(--text-2); font-weight: 600; }
+.fp-types { display: flex; gap: 6px; }
+.fp-chip { flex: 1; padding: 8px 0; border-radius: 10px; background: var(--fill); font-weight: 700; color: var(--text-2); }
+.fp-chip.on { background: var(--navy); color: #fff; }
+.fp-go { background: var(--blue); color: #fff; border-radius: 10px; padding: 9px 0; font-weight: 700; }
+
 @keyframes riseBar { from { transform: translateY(30px); opacity: 0; } }
 @keyframes dropIn { from { transform: translateY(-30px); opacity: 0; } }
 @keyframes slideLeft { from { transform: translateX(40px); opacity: 0; } }
