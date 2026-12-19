@@ -6,6 +6,8 @@ import { GpsSource } from './gps.js';
 import { circle, distanceNm, NM_TO_KM } from './geo.js';
 import { RoutePlanner } from './route.js';
 import { distanceNm as dNm } from './geo.js';
+import { DepthLayer } from './depth.js';
+import * as AR from './autoroute.js';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -19,6 +21,7 @@ const DEFAULTS = {
   track: true,            // iz kaydı
   sim: false,             // simülasyon modu
   planSpeed: 6,           // ETA için planlanan hız (kn)
+  depth: true,            // derinlik görünümü
   draft: 2.0,             // tekne su çekimi (m)
   safety: 1.0,            // salma altı güvenlik payı (m)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
@@ -88,6 +91,7 @@ function addNavLayers() {
   });
 }
 map.on('style.load', () => {
+  depthLayer?.addLayers(BASES[settings.base].dark);
   addSeamarks();
   planner?.addLayers(BASES[settings.base].dark);
   addNavLayers();
@@ -262,11 +266,12 @@ const SHEETS = {
       }),
     );
     root.append(h('<div class="list-title">Seyir katmanları</div>'), list);
+    list.append(switchRow(ICONS.depth, '#0b2545', 'Derinlik<div class="muted">Renkli derinlik alanları ve eğriler</div>', settings.depth, (on) => {
+      depthLayer.setEnabled(on); save();
+    }));
+    root.append(depthLegend());
     const soon = h('<div class="list"></div>');
-    soon.append(
-      soonRow(ICONS.depth, '#0a84ff', 'Derinlik', 'Batimetri ve derinlik eğrileri'),
-      soonRow(ICONS.wave, '#5ac8fa', 'Dalga', 'Yükseklik, yön, periyot'),
-    );
+    soon.append(soonRow(ICONS.wave, '#5ac8fa', 'Dalga', 'Yükseklik, yön, periyot'));
     root.append(soon);
   },
 
@@ -279,7 +284,7 @@ const SHEETS = {
     );
     const l = h('<div class="list"></div>');
     l.append(
-      soonRow(ICONS.depth, '#0a84ff', 'Derinlik', 'GEBCO / EMODnet batimetri'),
+      h(`<div class="row"><span class="row-icon" style="background:#0b2545">${ICONS.depth}</span><span class="grow">Derinlik<div class="muted">EMODnet batimetri · haritada açık · Katmanlar’dan yönet</div></span><span class="badge-soon" style="color:#34c759;background:rgba(52,199,89,.15)">Açık</span></div>`),
       soonRow(ICONS.temp, '#ff3b30', 'Deniz suyu sıcaklığı', 'Saatlik tahmin'),
       soonRow(ICONS.wave, '#5ac8fa', 'Dalga', 'Yükseklik, yön, periyot'),
       soonRow(ICONS.current, '#5856d6', 'Akıntı', 'Hız ve yön'),
@@ -653,9 +658,9 @@ function renderRouteSheet(root) {
   root.append(h('<div class="list-title">Otomatik rota · tekne</div>'));
   const tk = h('<div class="list"></div>');
   const r1 = h('<div class="row"><span class="grow">Su çekimi<div class="muted">Teknenin salma derinliği</div></span></div>');
-  r1.append(stepper(settings.draft, (v) => { settings.draft = v; save(); }, { unit: 'm', step: 0.1, min: 0.3, max: 15 }));
+  r1.append(stepper(settings.draft, (v) => { settings.draft = v; save(); depthLayer.restyle(); }, { unit: 'm', step: 0.1, min: 0.3, max: 15 }));
   const r2 = h('<div class="row"><span class="grow">Güvenlik payı<div class="muted">Salma altında bırakılacak su</div></span></div>');
-  r2.append(stepper(settings.safety, (v) => { settings.safety = v; save(); }, { unit: 'm', step: 0.5, min: 0, max: 10 }));
+  r2.append(stepper(settings.safety, (v) => { settings.safety = v; save(); depthLayer.restyle(); }, { unit: 'm', step: 0.5, min: 0, max: 10 }));
   tk.append(r1, r2);
   root.append(tk);
   root.append(h('<p class="lead" style="font-size:12px;margin-top:-8px">Derinlik: EMODnet Bathymetry (~115 m çözünürlük, Avrupa denizleri). Resmi seyir haritasının yerine geçmez; dar kanal ve limanlarda rotayı mutlaka gözle kontrol et.</p>'));
@@ -769,6 +774,42 @@ async function runAuto(start, end) {
   }
 }
 
+/* ---------- Derinlik ---------- */
+const depthLayer = new DepthLayer({
+  map, settings,
+  onStatus: (msg) => { if (!fix) statusText.textContent = msg || 'Harita hazır'; },
+});
+if (map.isStyleLoaded()) depthLayer.addLayers(BASES[settings.base].dark);
+
+function depthLegend() {
+  const S = settings.draft + settings.safety;
+  const el = h(`<div class="legend"><div class="legend-title">Derinlik · güvenlik derinliği ${S.toFixed(1)} m (su çekimi + pay)</div><div class="legend-bands"></div></div>`);
+  const bands = el.querySelector('.legend-bands');
+  for (const b of depthLayer.legend()) {
+    const it = h('<div class="legend-item"><span class="sw"></span><span class="lb"></span></div>');
+    it.querySelector('.sw').style.background = b.color;
+    if (b.safety) it.querySelector('.sw').classList.add('safety');
+    it.querySelector('.lb').textContent = b.label;
+    bands.append(it);
+  }
+  return el;
+}
+
+// Haritaya dokununca o noktanın derinliği
+let depthPopup = null;
+map.on('click', (e) => {
+  if (planner.editing || auto.mode || !settings.depth) return;
+  const d = depthLayer.depthAt(e.lngLat.lng, e.lngLat.lat);
+  depthPopup?.remove();
+  if (d === null) return;
+  const S = settings.draft + settings.safety;
+  const el = h(`<div class="depth-pop"><div class="dp-val"></div><div class="dp-sub"></div></div>`);
+  el.querySelector('.dp-val').textContent = d <= 0 ? 'Kara' : `${d.toFixed(1)} m`;
+  el.querySelector('.dp-sub').textContent = d <= 0 ? 'Deniz seviyesi üstü' : d < S ? `Güvenlik derinliğinden sığ (${S.toFixed(1)} m)` : 'Teknen için yeterli derinlik';
+  if (d > 0 && d < S) el.classList.add('warn');
+  depthPopup = new maplibregl.Popup({ offset: 10, closeButton: false, className: 'glass-popup' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map);
+});
+
 function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 renderRouteBar();
 
@@ -778,4 +819,4 @@ applyTheme();
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`));
 }
-window.__hydron = { runAuto: (a, b) => runAuto(a, b), planner };
+window.__hydron = { runAuto: (a, b) => runAuto(a, b), planner, waterFeatures, AR };

@@ -84,12 +84,24 @@ export function findRoute(grid, start, end, minDepth, water = null) {
   // Geçilebilirlik: derinlik >= minDepth (deniz değerleri negatif)
   const free = new Uint8Array(N);
   for (let i = 0; i < N; i++) { const v = data[i]; free[i] = !Number.isNaN(v) && v <= -minDepth ? 1 : 0; }
+  const rescued = new Uint8Array(N); // derinliği belirsiz ama harita ile su olduğu doğrulanan hücreler
 
   // Haritanın kıyı çizgileri: su poligonu dışında kalan her hücre kara sayılır.
   // Derinlik verisi küçük adaları kaçırabildiği için ikinci, daha hassas bir kontrol.
   if (water) {
     const mask = rasterizeWater(water, grid);
-    for (let i = 0; i < N; i++) if (!mask[i]) free[i] = 0;
+    const depthOk = free.slice();
+    for (let i = 0; i < N; i++) {
+      if (mask[i] === 0) { free[i] = 0; continue; }           // kıyı çizgisine göre kara
+      if (depthOk[i] || mask[i] !== 2) continue;
+      // Dar boğazlar (ör. İstanbul Boğazı): ~115 m'lik derinlik hücresi kıyıyla ortalanıp
+      // sığ görünebilir. Harita burayı tamamen su gösteriyor ve komşusu yeterince derinse geçilebilir say.
+      const x = i % W, y = (i / W) | 0;
+      for (let oy = -1; oy <= 1 && !free[i]; oy++) for (let ox = -1; ox <= 1; ox++) {
+        const nx = x + ox, ny = y + oy;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && depthOk[ny * W + nx]) { free[i] = 1; rescued[i] = 1; break; }
+      }
+    }
   }
 
   // Engellere yakınlık (BFS ile hücre mesafesi, BUFFER'a kadar)
@@ -176,7 +188,7 @@ export function findRoute(grid, start, end, minDepth, water = null) {
       if (!free[j] || closed[j]) continue;
       // Uzun hamlede aradaki hücreler de açık olmalı (köşe kesmesin)
       if ((Math.abs(ox) === 2 || Math.abs(oy) === 2) && !free[(y + Math.sign(oy) * (Math.abs(oy) === 2 ? 1 : 0)) * W + x + Math.sign(ox) * (Math.abs(ox) === 2 ? 1 : 0)]) continue;
-      if (Math.abs(ox) === 1 && Math.abs(oy) === 1 && (!free[y * W + nx] || !free[ny * W + x])) continue;
+      if (Math.abs(ox) === 1 && Math.abs(oy) === 1 && !free[y * W + nx] && !free[ny * W + x]) continue; // iki yan da kapalıysa köşeden geçme
       const penalty = near[j] <= BUFFER ? 1 + (BUFFER + 1 - near[j]) * 0.6 : 1; // kıyıya yakın hücreler pahalı
       const ng = g[i] + cost * penalty;
       if (ng < g[j]) { g[j] = ng; from[j] = i; heap.push(ng + hfun(j), j); }
@@ -227,7 +239,7 @@ export function findRoute(grid, start, end, minDepth, water = null) {
 
   // Rota üzerindeki en sığ nokta
   let minOnRoute = Infinity;
-  for (const i of path) minOnRoute = Math.min(minOnRoute, -data[i]);
+  for (const i of path) if (!rescued[i]) minOnRoute = Math.min(minOnRoute, -data[i]);
 
   const pts = simple.map(toLngLat);
   // Nokta zaten uygun sudaysa kullanıcının tam konumunu koru; karadaysa en yakın uygun suya taşınmış hali kalır
@@ -253,8 +265,8 @@ function rasterizeWater(features, grid) {
     const g = f.geometry;
     if (!g) continue;
     const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
-    ctx.beginPath();
     for (const poly of polys) {
+      ctx.beginPath();
       for (const ring of poly) {
         ring.forEach(([x, y], k) => {
           const px = (x - west) * sx, py = (north - y) * sy;
@@ -262,8 +274,8 @@ function rasterizeWater(features, grid) {
         });
         ctx.closePath();
       }
+      ctx.fill('evenodd');
     }
-    ctx.fill('evenodd');
   }
   const img = ctx.getImageData(0, 0, cw, ch).data;
   const mask = new Uint8Array(W * H);
@@ -272,7 +284,8 @@ function rasterizeWater(features, grid) {
     for (let oy = 0; oy < S; oy++) for (let ox = 0; ox < S; ox++) {
       if (img[((y * S + oy) * cw + x * S + ox) * 4 + 3] > 127) water++;
     }
-    mask[y * W + x] = water === S * S ? 1 : 0; // tamamı su olmalı
+    // 2 = tamamen su, 1 = çoğunluğu su (dar kanallar kaybolmasın), 0 = kara
+    mask[y * W + x] = water === S * S ? 2 : water >= 5 ? 1 : 0;
   }
   return mask;
 }

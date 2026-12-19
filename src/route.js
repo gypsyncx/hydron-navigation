@@ -19,7 +19,7 @@ export class RoutePlanner {
     this.markers = [];
     this.labels = [];
     this.map.on('click', (e) => this._onMapClick(e));
-    this.map.on('zoom', () => this._updateLabelVisibility());
+    this.map.on('zoomend', () => this._updateLabelVisibility());
   }
 
   /* ----- Harita katmanları (stil değişince yeniden eklenir) ----- */
@@ -257,8 +257,14 @@ export class RoutePlanner {
   }
   _updateLabelVisibility() {
     // Küçük ölçekte etiketler üst üste binmesin
-    const z = this.map.getZoom();
-    this.labels.forEach((m) => { m.getElement().style.display = z < 8 ? 'none' : ''; });
+    // Ekranda kısa görünen bacakların etiketini gizle (üst üste binmesin)
+    const legs = this.legs();
+    this.labels.forEach((m, i) => {
+      const l = legs[i];
+      if (!l) return;
+      const a = this.map.project(this.points[l.from - 1]), b = this.map.project(this.points[l.to - 1]);
+      m.getElement().style.display = Math.hypot(a.x - b.x, a.y - b.y) < 110 ? 'none' : '';
+    });
   }
 
   _wpMenu(i, p) {
