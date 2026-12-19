@@ -37,7 +37,14 @@ export class GpsSource {
     const tick = () => {
       const now = Date.now();
       const dt = (now - t) / 3600000; t = now;
-      c = (c + (Math.random() - 0.45) * 3 + 360) % 360; // hafif rota sapması
+      const target = this.simSteer?.();
+      if (target != null) {
+        // Hedef waypoint'e doğru dümen kır (saniyede en fazla 8°)
+        const diff = ((target - c + 540) % 360) - 180;
+        c = (c + Math.max(-8, Math.min(8, diff)) + (Math.random() - 0.5) * 1.5 + 360) % 360;
+      } else {
+        c = (c + (Math.random() - 0.45) * 3 + 360) % 360; // hafif rota sapması
+      }
       pos = destination(pos, c, sogKn * dt);
       this._handle(pos, 4 + Math.random() * 3, (sogKn + (Math.random() - 0.5) * 0.4) / MS_TO_KN, c, now);
     };

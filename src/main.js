@@ -4,6 +4,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import { GpsSource } from './gps.js';
 import { circle, distanceNm, NM_TO_KM } from './geo.js';
+import { RoutePlanner } from './route.js';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -16,6 +17,7 @@ const DEFAULTS = {
   distUnit: 'nm',         // nm | km
   track: true,            // iz kaydı
   sim: false,             // simülasyon modu
+  planSpeed: 6,           // ETA için planlanan hız (kn)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
 };
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('hydron.settings') || '{}') };
@@ -84,6 +86,7 @@ function addNavLayers() {
 }
 map.on('style.load', () => {
   addSeamarks();
+  planner?.addLayers(BASES[settings.base].dark);
   addNavLayers();
   // Denizi biraz daha "deniz mavisi" yap (açık stillerde)
   if (map.getLayer('water')) {
@@ -264,15 +267,7 @@ const SHEETS = {
     root.append(soon);
   },
 
-  route(root) {
-    root.append(
-      h('<h2>Rota</h2>'),
-      h('<p class="lead">Haritaya dokunarak waypoint ekleyip rotanı çizeceksin. Her bacağın mesafesi, kerterizi, toplam mesafe ve tahmini varış süresi burada görünecek.</p>'),
-    );
-    const l = h('<div class="list"></div>');
-    l.append(soonRow(ICONS.route, '#34c759', 'Rota oluştur', 'Adım 3’te etkinleşecek'));
-    root.append(l);
-  },
+  route(root) { renderRouteSheet(root); },
 
   data(root) {
     root.append(
@@ -305,6 +300,8 @@ const SHEETS = {
       settings.distUnit = v; save();
       scaleCtrl.setUnit(v === 'nm' ? 'nautical' : 'metric');
       updateInstruments();
+      planner._renderLabels();
+      renderRouteBar();
     }));
     root.append(h('<div class="list-title">GPS</div>'));
     const g = h('<div class="list"></div>');
@@ -414,6 +411,7 @@ function onFix(f) {
 
   showCoords({ lng: f.lngLat[0], lat: f.lngLat[1] });
   updateInstruments();
+  planner.onFix(f);
   if (follow) map.easeTo({ center: f.lngLat, zoom: first ? Math.max(map.getZoom(), 13) : map.getZoom(), duration: first ? 1200 : 900, easing: (t) => t });
 }
 
@@ -463,6 +461,186 @@ document.addEventListener('visibilitychange', async () => {
 });
 window.addEventListener('pagehide', saveTrack);
 updateInstruments();
+
+/* ---------- Rota ---------- */
+const routeBar = $('routeBar');
+const pad3 = (n) => String(Math.round(n) % 360).padStart(3, '0');
+function fmtDur(hours) {
+  if (!isFinite(hours)) return '--';
+  const m = Math.round(hours * 60);
+  if (m < 1) return '<1 dk';
+  return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa ${String(m % 60).padStart(2, '0')} dk`;
+}
+const clock = (hours) => new Date(Date.now() + hours * 3600000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
+const planner = new RoutePlanner({
+  map, settings, save, toast,
+  getFix: () => fix,
+  onChange: () => { renderRouteBar(); if (currentSheet === 'route') openSheet('route'); },
+  onNav: () => renderRouteBar(),
+});
+// Simülasyonda sanal tekne aktif rotayı takip etsin
+gps.simSteer = () => planner.nav()?.btw ?? null;
+if (map.isStyleLoaded()) planner.addLayers(BASES[settings.base].dark);
+planner._renderMarkers();
+
+function renderRouteBar() {
+  const nav = planner.nav();
+  const n = planner.points.length;
+  if (planner.editing) {
+    const tot = planner.total();
+    const spd = planner.speed();
+    routeBar.innerHTML = '';
+    routeBar.append(
+      h(`<div class="rb-main">
+          <div class="rb-title">${n ? `${n} waypoint · ${planner.fmtDist(tot)}` : 'Haritaya dokunarak waypoint ekle'}</div>
+          <div class="rb-sub">${n > 1 ? `${spd.toFixed(1)} kn ile ${fmtDur(tot / spd)}` : 'Noktaları sürükleyerek taşıyabilirsin'}</div>
+        </div>`),
+      h('<button class="rb-btn secondary" id="rbUndo" type="button">Geri al</button>'),
+      h('<button class="rb-btn" id="rbDone" type="button">Bitti</button>'),
+    );
+    $('rbUndo').disabled = !n;
+    $('rbUndo').onclick = () => planner.undo();
+    $('rbDone').onclick = () => { planner.stopEditing(); if (planner.points.length > 1) { setTab('route'); openSheet('route'); } };
+    routeBar.hidden = false;
+  } else if (planner.activeIdx !== null) {
+    routeBar.innerHTML = '';
+    const body = nav
+      ? `<div class="rb-title">WP${nav.idx + 1} · ${planner.fmtDist(nav.dtw)} · ${pad3(nav.btw)}°</div>
+         <div class="rb-sub">Kalan ${planner.fmtDist(nav.remain)} · ETA ${fix && fix.sog > 0.5 ? clock(nav.remain / fix.sog) + ' (' + fmtDur(nav.remain / fix.sog) + ')' : '--'}</div>`
+      : `<div class="rb-title">Seyir hazır · WP${planner.activeIdx + 1}</div><div class="rb-sub">Konum bekleniyor, GPS’i aç</div>`;
+    routeBar.append(h(`<div class="rb-main">${body}</div>`), h('<button class="rb-btn danger" id="rbStop" type="button">Bitir</button>'));
+    $('rbStop').onclick = () => planner.stopNav();
+    routeBar.hidden = false;
+  } else {
+    routeBar.hidden = true;
+  }
+  document.body.classList.toggle('has-route-bar', !routeBar.hidden);
+}
+
+function stepper(value, onChange) {
+  const el = h(`<div class="stepper"><button type="button" aria-label="Azalt">−</button><span></span><button type="button" aria-label="Artır">+</button></div>`);
+  const [minus, plus] = el.querySelectorAll('button');
+  const span = el.querySelector('span');
+  let v = value;
+  const show = () => { span.textContent = `${v.toFixed(1)} kn`; };
+  minus.onclick = () => { v = Math.max(0.5, v - 0.5); show(); onChange(v); };
+  plus.onclick = () => { v = Math.min(40, v + 0.5); show(); onChange(v); };
+  show();
+  return el;
+}
+
+function renderRouteSheet(root) {
+  const pts = planner.points;
+  const legs = planner.legs();
+  const tot = planner.total();
+  root.append(h(`<h2>${planner.name ? escapeHtml(planner.name) : 'Rota'}</h2>`));
+
+  if (pts.length < 2) {
+    root.append(h('<p class="lead">Haritaya dokunarak waypoint ekle. Her bacağın mesafesi, kerterizi, toplam mesafe ve tahmini süre burada görünecek.</p>'));
+    const b = h('<button class="big-btn" type="button">Yeni rota oluştur</button>');
+    b.onclick = () => { closeSheet(); planner.startEditing(); };
+    root.append(b);
+  } else {
+    const spd = planner.speed();
+    // Özet
+    root.append(h(`<div class="summary">
+      <div><span class="s-val">${planner.fmtDist(tot).split(' ')[0]}</span><span class="s-lbl">${settings.distUnit === 'km' ? 'km' : 'nm'} toplam</span></div>
+      <div><span class="s-val">${legs.length}</span><span class="s-lbl">bacak</span></div>
+      <div><span class="s-val">${fmtDur(tot / spd)}</span><span class="s-lbl">${spd.toFixed(1)} kn ile</span></div>
+      <div><span class="s-val">${clock(tot / spd)}</span><span class="s-lbl">şimdi çıkarsan varış</span></div>
+    </div>`));
+
+    // Eylemler
+    const acts = h('<div class="actions"></div>');
+    const navBtn = h(`<button class="big-btn" type="button">${planner.activeIdx !== null ? 'Seyri bitir' : 'Seyre başla'}</button>`);
+    navBtn.onclick = () => {
+      if (planner.activeIdx !== null) return planner.stopNav();
+      planner.startNav();
+      closeSheet();
+      if (!gps.active) {
+        // Simülasyonda tekne rotanın başından yola çıksın
+        if (settings.sim && !fix) map.jumpTo({ center: planner.points[0] });
+        startGps();
+      }
+    };
+    const edit = h('<button class="big-btn secondary" type="button">Düzenle</button>');
+    edit.onclick = () => { closeSheet(); planner.startEditing(); planner.fit(); };
+    acts.append(navBtn, edit);
+    root.append(acts);
+
+    // Bacak tablosu
+    root.append(h('<div class="list-title">Bacaklar</div>'));
+    const t = h(`<div class="list legs"><div class="leg-row head"><span>Bacak</span><span>Kerteriz</span><span>Mesafe</span><span>Toplam</span><span>Süre</span></div></div>`);
+    legs.forEach((l) => {
+      const active = planner.activeIdx === l.to - 1;
+      t.append(h(`<div class="leg-row${active ? ' active' : ''}">
+        <span>${l.from} → ${l.to}</span>
+        <span>${pad3(l.brg)}°</span>
+        <span>${planner.fmtDist(l.dist).split(' ')[0]}</span>
+        <span>${planner.fmtDist(l.cum).split(' ')[0]}</span>
+        <span>${fmtDur(l.dist / spd)}</span>
+      </div>`));
+    });
+    root.append(t);
+    root.append(h(`<p class="lead" style="font-size:12px;margin-top:-8px">Kerterizler gerçek kuzeye göredir (°T). Mesafeler ${settings.distUnit === 'km' ? 'kilometre' : 'deniz mili'}.</p>`));
+
+    // Hız
+    root.append(h('<div class="list-title">Planlanan hız</div>'));
+    const sp = h('<div class="list"><div class="row"><span class="grow">ETA hesabı için<div class="muted">Seyirde GPS hızı kullanılır</div></span></div></div>');
+    sp.querySelector('.row').append(stepper(settings.planSpeed, (v) => { settings.planSpeed = v; save(); renderRouteBar(); }));
+    root.append(sp);
+
+    // Kaydet
+    root.append(h('<div class="list-title">Kaydet</div>'));
+    const sv = h(`<div class="list"><form class="row save-row"><input id="routeName" type="text" placeholder="Rota adı (ör. Moda – Adalar)" maxlength="40" autocomplete="off"><button class="row-btn" type="submit" style="width:auto">Kaydet</button></form></div>`);
+    sv.querySelector('input').value = planner.name;
+    sv.querySelector('form').onsubmit = (e) => {
+      e.preventDefault();
+      const name = sv.querySelector('input').value.trim() || `Rota ${new Date().toLocaleDateString('tr-TR')}`;
+      planner.saveAs(name);
+      toast(`“${name}” kaydedildi`);
+      openSheet('route');
+    };
+    root.append(sv);
+
+    const more = h('<div class="list"></div>');
+    const rev = h('<div class="row"><button class="row-btn" type="button">Rotayı ters çevir</button></div>');
+    rev.querySelector('button').onclick = () => planner.reverse();
+    const fitB = h('<div class="row"><button class="row-btn" type="button">Rotanın tamamını göster</button></div>');
+    fitB.querySelector('button').onclick = () => { closeSheet(); planner.fit(); };
+    const clr = h('<div class="row"><button class="row-btn danger" type="button">Rotayı kapat</button></div>');
+    clr.querySelector('button').onclick = () => { planner.clear(); toast('Rota kapatıldı (kayıtlı rotalar duruyor)'); };
+    more.append(rev, fitB, clr);
+    root.append(more);
+  }
+
+  // Kayıtlı rotalar
+  const saved = planner.savedList();
+  if (saved.length) {
+    root.append(h('<div class="list-title">Kayıtlı rotalar</div>'));
+    const l = h('<div class="list"></div>');
+    saved.forEach((r) => {
+      const row = h(`<div class="row">
+        <span class="row-icon" style="background:#0fa3b1">${ICONS.route}</span>
+        <button class="grow saved-open" type="button"><span class="saved-name"></span><div class="muted">${r.points.length} WP · ${planner.fmtDist(r.total)} · ${new Date(r.saved).toLocaleDateString('tr-TR')}</div></button>
+        <button class="icon-btn small" type="button" aria-label="Sil"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+      </div>`);
+      row.querySelector('.saved-name').textContent = r.name;
+      row.querySelector('.saved-open').onclick = () => { planner.load(r.name); toast(`“${r.name}” açıldı`); };
+      row.querySelector('.icon-btn').onclick = () => {
+        planner.deleteSaved(r.name);
+        toast(`“${r.name}” silindi`);
+        openSheet('route');
+      };
+      l.append(row);
+    });
+    root.append(l);
+  }
+}
+
+function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+renderRouteBar();
 
 applyTheme();
 
