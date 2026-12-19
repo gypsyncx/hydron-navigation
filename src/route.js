@@ -1,5 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
 import { distanceNm, bearing, NM_TO_KM } from './geo.js';
+import { t } from './i18n.js';
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const ARRIVE_NM = 0.05; // waypoint'e ~90 m yaklaşınca sıradakine geç
@@ -155,12 +156,12 @@ export class RoutePlanner {
     if (distanceNm(f.lngLat, wp) < ARRIVE_NM) {
       if (this.activeIdx < this.points.length - 1) {
         this.activeIdx += 1;
-        this.toast(`WP${this.activeIdx} geçildi · sıradaki WP${this.activeIdx + 1}`);
+        this.toast(t('WP{a} geçildi · sıradaki WP{b}', { a: this.activeIdx, b: this.activeIdx + 1 }));
         if (navigator.vibrate) navigator.vibrate([60, 60, 60]);
         this._renderMarkers();
         this._persist();
       } else {
-        this.toast('Varış noktasına ulaşıldı');
+        this.toast(t('Varış noktasına ulaşıldı'));
         if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
         this.activeIdx = null;
         this.map.getSource('route-nav')?.setData(EMPTY);
@@ -276,7 +277,7 @@ export class RoutePlanner {
     title.textContent = `WP${i + 1}`;
     const del = document.createElement('button');
     del.type = 'button';
-    del.textContent = 'Waypoint’i sil';
+    del.textContent = t('Waypoint’i sil');
     del.onclick = () => { this.popup.remove(); this.removeAt(i); };
     el.append(title, del);
     this.popup = new maplibregl.Popup({ offset: 18, closeButton: false, className: 'glass-popup' }).setLngLat(p).setDOMContent(el).addTo(this.map);

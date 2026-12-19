@@ -2,6 +2,7 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
+import { t, LANG, LOCALE } from './i18n.js';
 import { GpsSource } from './gps.js';
 import { circle, distanceNm, NM_TO_KM } from './geo.js';
 import { RoutePlanner } from './route.js';
@@ -12,6 +13,10 @@ import { FlowLayer } from './wxlayer.js';
 import { fetchConditions, hourIndex, compass, level, LEVEL_COLORS } from './weather.js';
 
 maplibregl.setWorkerUrl(workerUrl);
+
+// Sabit HTML metinlerini seçili dile çevir
+document.documentElement.lang = LANG;
+document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
 
 /* ---------- Ayarlar (cihazda saklanır) ---------- */
 const DEFAULTS = {
@@ -34,9 +39,9 @@ const save = () => localStorage.setItem('hydron.settings', JSON.stringify(settin
 
 /* ---------- Harita stilleri ---------- */
 const BASES = {
-  light: { label: 'Açık', url: 'https://tiles.openfreemap.org/styles/positron', dark: false },
-  detailed: { label: 'Detaylı', url: 'https://tiles.openfreemap.org/styles/liberty', dark: false },
-  night: { label: 'Gece', url: 'https://tiles.openfreemap.org/styles/dark', dark: true },
+  light: { label: t('Açık'), url: 'https://tiles.openfreemap.org/styles/positron', dark: false },
+  detailed: { label: t('Detaylı'), url: 'https://tiles.openfreemap.org/styles/liberty', dark: false },
+  night: { label: t('Gece'), url: 'https://tiles.openfreemap.org/styles/dark', dark: true },
 };
 
 const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -108,12 +113,12 @@ map.on('style.load', () => {
 
 const statusText = document.getElementById('statusText');
 map.on('load', () => {
-  statusText.textContent = 'Harita hazır';
+  statusText.textContent = t('Harita hazır');
   // Atıf kutusunu küçük (ⓘ) başlat
   document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
 });
 map.on('error', (e) => {
-  if (!navigator.onLine) statusText.textContent = 'Çevrimdışı · önbellekten gösteriliyor';
+  if (!navigator.onLine) statusText.textContent = t('Çevrimdışı · önbellekten gösteriliyor');
   console.warn(e?.error?.message || e);
 });
 
@@ -248,7 +253,7 @@ function soonRow(icon, color, label, note) {
   return h(`<div class="row">
       <span class="row-icon" style="background:${color}">${icon}</span>
       <span class="grow">${label}<div class="muted">${note}</div></span>
-      <span class="badge-soon">Yakında</span>
+      <span class="badge-soon">${t('Yakında')}</span>
     </div>`);
 }
 
@@ -256,8 +261,8 @@ function soonRow(icon, color, label, note) {
 const SHEETS = {
   layers(root) {
     root.append(
-      h('<h2>Katmanlar</h2>'),
-      h('<div class="list-title">Altlık harita</div>'),
+      h(`<h2>${t('Katmanlar')}</h2>`),
+      h(`<div class="list-title">${t('Altlık harita')}</div>`),
       segmented(Object.entries(BASES).map(([k, b]) => [k, b.label]), settings.base, (v) => {
         settings.base = v; save(); applyTheme();
         map.setStyle(BASES[v].url);
@@ -265,18 +270,18 @@ const SHEETS = {
     );
     const list = h('<div class="list"></div>');
     list.append(
-      switchRow(ICONS.buoy, '#ff9500', 'Deniz işaretleri', settings.seamarks, (on) => {
+      switchRow(ICONS.buoy, '#ff9500', t('Deniz işaretleri'), settings.seamarks, (on) => {
         settings.seamarks = on; save();
         if (map.getLayer('seamarks')) map.setLayoutProperty('seamarks', 'visibility', on ? 'visible' : 'none');
       }),
     );
-    root.append(h('<div class="list-title">Seyir katmanları</div>'), list);
-    list.append(switchRow(ICONS.depth, '#0b2545', 'Derinlik<div class="muted">Renkli derinlik alanları ve eğriler</div>', settings.depth, (on) => {
+    root.append(h(`<div class="list-title">${t('Seyir katmanları')}</div>`), list);
+    list.append(switchRow(ICONS.depth, '#0b2545', `${t('Derinlik')}<div class="muted">${t('Renkli derinlik alanları ve eğriler')}</div>`, settings.depth, (on) => {
       depthLayer.setEnabled(on); save();
     }));
     root.append(depthLegend());
     const soon = h('<div class="list"></div>');
-    soon.append(soonRow(ICONS.wave, '#5ac8fa', 'Dalga', 'Yükseklik, yön, periyot'));
+    soon.append(soonRow(ICONS.wave, '#5ac8fa', t('Dalga'), t('Yükseklik, yön, periyot')));
     root.append(soon);
   },
 
@@ -285,17 +290,19 @@ const SHEETS = {
   data(root) { renderDataSheet(root); },
 
   settings(root) {
-    root.append(h('<h2>Ayarlar</h2>'));
-    root.append(h('<div class="list-title">Görünüm</div>'));
-    root.append(segmented([['auto', 'Otomatik'], ['light', 'Açık'], ['dark', 'Koyu']], settings.theme, (v) => {
+    root.append(h(`<h2>${t('Ayarlar')}</h2>`));
+    root.append(h(`<div class="list-title">${t('Dil')}</div>`));
+    root.append(segmented([['en', 'English'], ['tr', 'Türkçe']], LANG, (v) => { settings.lang = v; save(); setTimeout(() => location.reload(), 250); }));
+    root.append(h(`<div class="list-title">${t('Görünüm')}</div>`));
+    root.append(segmented([['auto', t('Otomatik')], ['light', t('Açık')], ['dark', t('Koyu')]], settings.theme, (v) => {
       settings.theme = v; save(); applyTheme();
     }));
-    root.append(h('<div class="list-title">Koordinat biçimi</div>'));
+    root.append(h(`<div class="list-title">${t('Koordinat biçimi')}</div>`));
     root.append(segmented([['dm', '40°51.000\''], ['dd', '40.85000°']], settings.coordFormat, (v) => {
       settings.coordFormat = v; save(); showCoords(coordSource());
     }));
-    root.append(h('<div class="list-title">Mesafe birimi</div>'));
-    root.append(segmented([['nm', 'Deniz mili'], ['km', 'Kilometre']], settings.distUnit, (v) => {
+    root.append(h(`<div class="list-title">${t('Mesafe birimi')}</div>`));
+    root.append(segmented([['nm', t('Deniz mili')], ['km', t('Kilometre')]], settings.distUnit, (v) => {
       settings.distUnit = v; save();
       scaleCtrl.setUnit(v === 'nm' ? 'nautical' : 'metric');
       updateInstruments();
@@ -305,28 +312,28 @@ const SHEETS = {
     root.append(h('<div class="list-title">GPS</div>'));
     const g = h('<div class="list"></div>');
     g.append(
-      switchRow(ICONS.track, '#af52de', 'İz kaydı<div class="muted">Geçtiğin yol, haritada mor noktalı çizgi</div>', settings.track, (on) => { settings.track = on; save(); }),
-      switchRow(ICONS.sim, '#af52de', 'Simülasyon modu<div class="muted">Masada denemek için sanal tekne</div>', settings.sim, (on) => {
+      switchRow(ICONS.track, '#af52de', `${t('İz kaydı')}<div class="muted">${t('Geçtiğin yol, haritada mor noktalı çizgi')}</div>`, settings.track, (on) => { settings.track = on; save(); }),
+      switchRow(ICONS.sim, '#af52de', `${t('Simülasyon modu')}<div class="muted">${t('Masada denemek için sanal tekne')}</div>`, settings.sim, (on) => {
         settings.sim = on; save();
         if (gps.active) startGps();
       }),
     );
-    const clear = h('<div class="row"><button class="row-btn danger" type="button">İzi temizle</button></div>');
-    clear.querySelector('button').onclick = () => { trackSegs = []; trackCoords = null; if (gps.active) newTrackSegment(); trackLenNm = 0; saveTrack(); refreshTrack(); updateInstruments(); toast('İz temizlendi'); };
-    const stop = h('<div class="row"><button class="row-btn" type="button">GPS’i durdur</button></div>');
+    const clear = h(`<div class="row"><button class="row-btn danger" type="button">${t('İzi temizle')}</button></div>`);
+    clear.querySelector('button').onclick = () => { trackSegs = []; trackCoords = null; if (gps.active) newTrackSegment(); trackLenNm = 0; saveTrack(); refreshTrack(); updateInstruments(); toast(t('İz temizlendi')); };
+    const stop = h(`<div class="row"><button class="row-btn" type="button">${t('GPS’i durdur')}</button></div>`);
     stop.querySelector('button').onclick = () => { stopGps(); closeSheet(); };
     g.append(clear, stop);
     root.append(g);
-    root.append(h(`<p class="lead" style="font-size:12px">Hydron Navigation prototip · Resmi seyir haritalarının (ENC) yerine geçmez.</p>`));
+    root.append(h(`<p class="lead" style="font-size:12px">${t('Hydron Navigation prototip · Resmi seyir haritalarının (ENC) yerine geçmez.')}</p>`));
   },
 };
 
 /* ---------- Sekmeler ---------- */
 const tabs = [...document.querySelectorAll('.tab')];
-function setTab(name) { tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === name)); }
-tabs.forEach((t) => {
-  t.onclick = () => {
-    const name = t.dataset.tab;
+function setTab(name) { tabs.forEach((tb) => tb.classList.toggle('active', tb.dataset.tab === name)); }
+tabs.forEach((tb) => {
+  tb.onclick = () => {
+    const name = tb.dataset.tab;
     if (name === 'map' || currentSheet === name) return closeSheet();
     setTab(name);
     openSheet(name);
@@ -372,11 +379,11 @@ function dropSimTrack() {
 
 let toastT;
 function toast(msg, ms = 2600) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.classList.add('show');
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
   clearTimeout(toastT);
-  toastT = setTimeout(() => t.classList.remove('show'), ms);
+  toastT = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 const boatEl = h(`<div class="boat"><svg viewBox="0 0 44 44">
@@ -403,7 +410,7 @@ function onFix(f) {
   const first = !fix;
   fix = f;
   locateBtn.classList.remove('waiting');
-  statusText.textContent = settings.sim ? 'Simülasyon · sanal tekne' : `GPS aktif · ±${Math.round(f.accuracy)} m`;
+  statusText.textContent = settings.sim ? t('Simülasyon · sanal tekne') : t('GPS aktif · ±{a} m', { a: Math.round(f.accuracy) });
 
   boat.setLngLat(f.lngLat);
   if (first) boat.addTo(map);
@@ -434,7 +441,7 @@ function onFix(f) {
 }
 
 const gps = new GpsSource(onFix, (msg, code) => {
-  toast(msg, 4000);
+  toast(t(msg), 4000);
   if (code === 1) stopGps();
 });
 
@@ -442,7 +449,7 @@ async function startGps() {
   setFollow(true);
   locateBtn.classList.add('waiting');
   instruments.hidden = false;
-  statusText.textContent = 'Konum aranıyor…';
+  statusText.textContent = t('Konum aranıyor…');
   dropSimTrack();
   trackCoords = null; // ilk konumda yeni iz parçası başlar
   if (settings.sim) gps.startSim(fix?.lngLat || [map.getCenter().lng, map.getCenter().lat]);
@@ -460,7 +467,7 @@ function stopGps() {
   setFollow(false);
   locateBtn.classList.remove('waiting');
   instruments.hidden = true;
-  statusText.textContent = 'GPS kapalı';
+  statusText.textContent = t('GPS kapalı');
   wakeLock?.release?.(); wakeLock = null;
   showCoords(map.getCenter());
 }
@@ -490,10 +497,10 @@ const pad3 = (n) => String(Math.round(n) % 360).padStart(3, '0');
 function fmtDur(hours) {
   if (!isFinite(hours)) return '--';
   const m = Math.round(hours * 60);
-  if (m < 1) return '<1 dk';
-  return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa ${String(m % 60).padStart(2, '0')} dk`;
+  if (m < 1) return t('<1 dk');
+  return m < 60 ? t('{m} dk', { m }) : t('{h} sa {m} dk', { h: Math.floor(m / 60), m: String(m % 60).padStart(2, '0') });
 }
-const clock = (hours) => new Date(Date.now() + hours * 3600000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+const clock = (hours) => new Date(Date.now() + hours * 3600000).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
 
 const planner = new RoutePlanner({
   map, settings, save, toast,
@@ -511,12 +518,12 @@ function renderRouteBar() {
   const n = planner.points.length;
   if (auto.mode) {
     routeBar.innerHTML = '';
-    const title = auto.mode === 'busy' ? 'Rota hesaplanıyor…' : auto.mode === 'start' ? 'Başlangıç noktasına dokun' : 'Varış noktasına dokun';
-    const sub = auto.mode === 'busy' ? 'Derinlik verisi indiriliyor, kara ve sığlıklar ayıklanıyor'
-      : `Kara ve ${minDepth().toFixed(1)} m’den sığ sular atlanacak`;
+    const title = auto.mode === 'busy' ? t('Rota hesaplanıyor…') : auto.mode === 'start' ? t('Başlangıç noktasına dokun') : t('Varış noktasına dokun');
+    const sub = auto.mode === 'busy' ? t('Derinlik verisi indiriliyor, kara ve sığlıklar ayıklanıyor')
+      : t('Kara ve {d} m’den sığ sular atlanacak', { d: minDepth().toFixed(1) });
     routeBar.append(
       h(`<div class="rb-main"><div class="rb-title">${title}</div><div class="rb-sub">${sub}</div></div>`),
-      h('<button class="rb-btn secondary" id="rbCancel" type="button">İptal</button>'),
+      h(`<button class="rb-btn secondary" id="rbCancel" type="button">${t('İptal')}</button>`),
     );
     $('rbCancel').onclick = cancelAuto;
     routeBar.hidden = false;
@@ -526,11 +533,11 @@ function renderRouteBar() {
     routeBar.innerHTML = '';
     routeBar.append(
       h(`<div class="rb-main">
-          <div class="rb-title">${n ? `${n} waypoint · ${planner.fmtDist(tot)}` : 'Haritaya dokunarak waypoint ekle'}</div>
-          <div class="rb-sub">${n > 1 ? `${spd.toFixed(1)} kn ile ${fmtDur(tot / spd)}` : 'Noktaları sürükleyerek taşıyabilirsin'}</div>
+          <div class="rb-title">${n ? `${n} waypoint · ${planner.fmtDist(tot)}` : t('Haritaya dokunarak waypoint ekle')}</div>
+          <div class="rb-sub">${n > 1 ? t('{s} kn ile {d}', { s: spd.toFixed(1), d: fmtDur(tot / spd) }) : t('Noktaları sürükleyerek taşıyabilirsin')}</div>
         </div>`),
-      h('<button class="rb-btn secondary" id="rbUndo" type="button">Geri al</button>'),
-      h('<button class="rb-btn" id="rbDone" type="button">Bitti</button>'),
+      h(`<button class="rb-btn secondary" id="rbUndo" type="button">${t('Geri al')}</button>`),
+      h(`<button class="rb-btn" id="rbDone" type="button">${t('Bitti')}</button>`),
     );
     $('rbUndo').disabled = !n;
     $('rbUndo').onclick = () => planner.undo();
@@ -540,9 +547,9 @@ function renderRouteBar() {
     routeBar.innerHTML = '';
     const body = nav
       ? `<div class="rb-title">WP${nav.idx + 1} · ${planner.fmtDist(nav.dtw)} · ${pad3(nav.btw)}°</div>
-         <div class="rb-sub">Kalan ${planner.fmtDist(nav.remain)} · ETA ${fix && fix.sog > 0.5 ? clock(nav.remain / fix.sog) + ' (' + fmtDur(nav.remain / fix.sog) + ')' : '--'}</div>`
-      : `<div class="rb-title">Seyir hazır · WP${planner.activeIdx + 1}</div><div class="rb-sub">Konum bekleniyor, GPS’i aç</div>`;
-    routeBar.append(h(`<div class="rb-main">${body}</div>`), h('<button class="rb-btn danger" id="rbStop" type="button">Bitir</button>'));
+         <div class="rb-sub">${t('Kalan')} ${planner.fmtDist(nav.remain)} · ETA ${fix && fix.sog > 0.5 ? clock(nav.remain / fix.sog) + ' (' + fmtDur(nav.remain / fix.sog) + ')' : '--'}</div>`
+      : `<div class="rb-title">${t('Seyir hazır')} · WP${planner.activeIdx + 1}</div><div class="rb-sub">${t('Konum bekleniyor, GPS’i aç')}</div>`;
+    routeBar.append(h(`<div class="rb-main">${body}</div>`), h(`<button class="rb-btn danger" id="rbStop" type="button">${t('Bitir')}</button>`));
     $('rbStop').onclick = () => planner.stopNav();
     routeBar.hidden = false;
   } else {
@@ -552,7 +559,7 @@ function renderRouteBar() {
 }
 
 function stepper(value, onChange, { unit = 'kn', step = 0.5, min = 0.5, max = 40 } = {}) {
-  const el = h(`<div class="stepper"><button type="button" aria-label="Azalt">−</button><span></span><button type="button" aria-label="Artır">+</button></div>`);
+  const el = h(`<div class="stepper"><button type="button" aria-label="-">−</button><span></span><button type="button" aria-label="+">+</button></div>`);
   const [minus, plus] = el.querySelectorAll('button');
   const span = el.querySelector('span');
   let v = value;
@@ -567,30 +574,30 @@ function renderRouteSheet(root) {
   const pts = planner.points;
   const legs = planner.legs();
   const tot = planner.total();
-  root.append(h(`<h2>${planner.name ? escapeHtml(planner.name) : 'Rota'}</h2>`));
+  root.append(h(`<h2>${planner.name ? escapeHtml(planner.name) : t('Rota')}</h2>`));
 
   if (pts.length < 2) {
-    root.append(h('<p class="lead">Haritaya dokunarak waypoint ekle. Her bacağın mesafesi, kerterizi, toplam mesafe ve tahmini süre burada görünecek.</p>'));
+    root.append(h(`<p class="lead">${t('Haritaya dokunarak waypoint ekle. Her bacağın mesafesi, kerterizi, toplam mesafe ve tahmini süre burada görünecek.')}</p>`));
     const acts = h('<div class="actions"></div>');
-    const a = h('<button class="big-btn" type="button">Otomatik rota</button>');
+    const a = h(`<button class="big-btn" type="button">${t('Otomatik rota')}</button>`);
     a.onclick = () => { closeSheet(); startAuto(); };
-    const b = h('<button class="big-btn secondary" type="button">Elle çiz</button>');
+    const b = h(`<button class="big-btn secondary" type="button">${t('Elle çiz')}</button>`);
     b.onclick = () => { closeSheet(); planner.startEditing(); };
     acts.append(a, b);
-    root.append(h('<p class="lead"><b>Otomatik rota:</b> başlangıç ve varışı seç, Hydron ada, kara ve sığlıklardan kaçınan en kısa yolu çizsin. GPS açıksa başlangıç bulunduğun yerdir.</p>'), acts);
+    root.append(h(`<p class="lead">${t('<b>Otomatik rota:</b> başlangıç ve varışı seç, Hydron ada, kara ve sığlıklardan kaçınan en kısa yolu çizsin. GPS açıksa başlangıç bulunduğun yerdir.')}</p>`), acts);
   } else {
     const spd = planner.speed();
     // Özet
     root.append(h(`<div class="summary">
-      <div><span class="s-val">${planner.fmtDist(tot).split(' ')[0]}</span><span class="s-lbl">${settings.distUnit === 'km' ? 'km' : 'nm'} toplam</span></div>
-      <div><span class="s-val">${legs.length}</span><span class="s-lbl">bacak</span></div>
-      <div><span class="s-val">${fmtDur(tot / spd)}</span><span class="s-lbl">${spd.toFixed(1)} kn ile</span></div>
-      <div><span class="s-val">${clock(tot / spd)}</span><span class="s-lbl">şimdi çıkarsan varış</span></div>
+      <div><span class="s-val">${planner.fmtDist(tot).split(' ')[0]}</span><span class="s-lbl">${settings.distUnit === 'km' ? 'km' : 'nm'} ${t('toplam')}</span></div>
+      <div><span class="s-val">${legs.length}</span><span class="s-lbl">${t('bacak')}</span></div>
+      <div><span class="s-val">${fmtDur(tot / spd)}</span><span class="s-lbl">${t('{s} kn ile', { s: spd.toFixed(1) })}</span></div>
+      <div><span class="s-val">${clock(tot / spd)}</span><span class="s-lbl">${t('şimdi çıkarsan varış')}</span></div>
     </div>`));
 
     // Eylemler
     const acts = h('<div class="actions"></div>');
-    const navBtn = h(`<button class="big-btn" type="button">${planner.activeIdx !== null ? 'Seyri bitir' : 'Seyre başla'}</button>`);
+    const navBtn = h(`<button class="big-btn" type="button">${planner.activeIdx !== null ? t('Seyri bitir') : t('Seyre başla')}</button>`);
     navBtn.onclick = () => {
       if (planner.activeIdx !== null) return planner.stopNav();
       closeSheet();
@@ -607,29 +614,29 @@ function renderRouteSheet(root) {
         if (!gps.active) startGps();
       }
     };
-    const edit = h('<button class="big-btn secondary" type="button">Düzenle</button>');
+    const edit = h(`<button class="big-btn secondary" type="button">${t('Düzenle')}</button>`);
     edit.onclick = () => { closeSheet(); planner.startEditing(); planner.fit(); };
-    const del = h('<button class="big-btn secondary danger" type="button">Sil</button>');
+    const del = h(`<button class="big-btn secondary danger" type="button">${t('Sil')}</button>`);
     del.onclick = () => {
       const name = planner.name;
       if (name) planner.deleteSaved(name);
       planner.clear();
-      toast(name ? `“${name}” silindi` : 'Rota silindi');
+      toast(name ? t('“{n}” silindi', { n: name }) : t('Rota silindi'));
     };
     acts.append(navBtn, edit, del);
     root.append(acts);
-    const re = h('<button class="big-btn secondary" type="button" style="margin-top:-6px">Engellerden kaçınarak yeniden hesapla</button>');
+    const re = h(`<button class="big-btn secondary" type="button" style="margin-top:-6px">${t('Engellerden kaçınarak yeniden hesapla')}</button>`);
     re.onclick = () => { closeSheet(); runAuto(pts[0], pts[pts.length - 1]); };
-    const nw = h('<button class="big-btn secondary" type="button" style="margin-top:-6px">Yeni otomatik rota</button>');
+    const nw = h(`<button class="big-btn secondary" type="button" style="margin-top:-6px">${t('Yeni otomatik rota')}</button>`);
     nw.onclick = () => { closeSheet(); startAuto(); };
     root.append(re, nw);
 
     // Bacak tablosu
-    root.append(h('<div class="list-title">Bacaklar</div>'));
-    const t = h(`<div class="list legs"><div class="leg-row head"><span>Bacak</span><span>Kerteriz</span><span>Mesafe</span><span>Toplam</span><span>Süre</span></div></div>`);
+    root.append(h(`<div class="list-title">${t('Bacaklar')}</div>`));
+    const legTable = h(`<div class="list legs"><div class="leg-row head"><span>${t('Bacak')}</span><span>${t('Kerteriz')}</span><span>${t('Mesafe')}</span><span>${t('Toplam')}</span><span>${t('Süre')}</span></div></div>`);
     legs.forEach((l) => {
       const active = planner.activeIdx === l.to - 1;
-      t.append(h(`<div class="leg-row${active ? ' active' : ''}">
+      legTable.append(h(`<div class="leg-row${active ? ' active' : ''}">
         <span>${l.from} → ${l.to}</span>
         <span>${pad3(l.brg)}°</span>
         <span>${planner.fmtDist(l.dist).split(' ')[0]}</span>
@@ -637,64 +644,64 @@ function renderRouteSheet(root) {
         <span>${fmtDur(l.dist / spd)}</span>
       </div>`));
     });
-    root.append(t);
-    root.append(h(`<p class="lead" style="font-size:12px;margin-top:-8px">Kerterizler gerçek kuzeye göredir (°T). Mesafeler ${settings.distUnit === 'km' ? 'kilometre' : 'deniz mili'}.</p>`));
+    root.append(legTable);
+    root.append(h(`<p class="lead" style="font-size:12px;margin-top:-8px">${t('Kerterizler gerçek kuzeye göredir (°T). Mesafeler {u}.', { u: settings.distUnit === 'km' ? t('kilometre') : t('deniz mili') })}</p>`));
 
     // Hız
-    root.append(h('<div class="list-title">Planlanan hız</div>'));
-    const sp = h('<div class="list"><div class="row"><span class="grow">ETA hesabı için<div class="muted">Seyirde GPS hızı kullanılır</div></span></div></div>');
+    root.append(h(`<div class="list-title">${t('Planlanan hız')}</div>`));
+    const sp = h(`<div class="list"><div class="row"><span class="grow">${t('ETA hesabı için')}<div class="muted">${t('Seyirde GPS hızı kullanılır')}</div></span></div></div>`);
     sp.querySelector('.row').append(stepper(settings.planSpeed, (v) => { settings.planSpeed = v; save(); renderRouteBar(); }));
     root.append(sp);
 
     // Kaydet
-    root.append(h('<div class="list-title">Kaydet</div>'));
-    const sv = h(`<div class="list"><form class="row save-row"><input id="routeName" type="text" placeholder="Rota adı (ör. Moda – Adalar)" maxlength="40" autocomplete="off"><button class="row-btn" type="submit" style="width:auto">Kaydet</button></form></div>`);
+    root.append(h(`<div class="list-title">${t('Kaydet')}</div>`));
+    const sv = h(`<div class="list"><form class="row save-row"><input id="routeName" type="text" placeholder="${t('Rota adı (ör. Moda – Adalar)')}" maxlength="40" autocomplete="off"><button class="row-btn" type="submit" style="width:auto">${t('Kaydet')}</button></form></div>`);
     sv.querySelector('input').value = planner.name;
     sv.querySelector('form').onsubmit = (e) => {
       e.preventDefault();
-      const name = sv.querySelector('input').value.trim() || `Rota ${new Date().toLocaleDateString('tr-TR')}`;
+      const name = sv.querySelector('input').value.trim() || `${t('Rota')} ${new Date().toLocaleDateString(LOCALE)}`;
       planner.saveAs(name);
-      toast(`“${name}” kaydedildi`);
+      toast(t('“{n}” kaydedildi', { n: name }));
       openSheet('route');
     };
     root.append(sv);
 
     const more = h('<div class="list"></div>');
-    const rev = h('<div class="row"><button class="row-btn" type="button">Rotayı ters çevir</button></div>');
+    const rev = h(`<div class="row"><button class="row-btn" type="button">${t('Rotayı ters çevir')}</button></div>`);
     rev.querySelector('button').onclick = () => planner.reverse();
-    const fitB = h('<div class="row"><button class="row-btn" type="button">Rotanın tamamını göster</button></div>');
+    const fitB = h(`<div class="row"><button class="row-btn" type="button">${t('Rotanın tamamını göster')}</button></div>`);
     fitB.querySelector('button').onclick = () => { closeSheet(); planner.fit(); };
     more.append(rev, fitB);
     root.append(more);
   }
 
   // Tekne / güvenlik
-  root.append(h('<div class="list-title">Otomatik rota · tekne</div>'));
+  root.append(h(`<div class="list-title">${t('Otomatik rota · tekne')}</div>`));
   const tk = h('<div class="list"></div>');
-  const r1 = h('<div class="row"><span class="grow">Su çekimi<div class="muted">Teknenin salma derinliği</div></span></div>');
+  const r1 = h(`<div class="row"><span class="grow">${t('Su çekimi')}<div class="muted">${t('Teknenin salma derinliği')}</div></span></div>`);
   r1.append(stepper(settings.draft, (v) => { settings.draft = v; save(); depthLayer.restyle(); }, { unit: 'm', step: 0.1, min: 0.3, max: 15 }));
-  const r2 = h('<div class="row"><span class="grow">Güvenlik payı<div class="muted">Salma altında bırakılacak su</div></span></div>');
+  const r2 = h(`<div class="row"><span class="grow">${t('Güvenlik payı')}<div class="muted">${t('Salma altında bırakılacak su')}</div></span></div>`);
   r2.append(stepper(settings.safety, (v) => { settings.safety = v; save(); depthLayer.restyle(); }, { unit: 'm', step: 0.5, min: 0, max: 10 }));
   tk.append(r1, r2);
   root.append(tk);
-  root.append(h('<p class="lead" style="font-size:12px;margin-top:-8px">Derinlik: EMODnet Bathymetry (~115 m çözünürlük, Avrupa denizleri). Resmi seyir haritasının yerine geçmez; dar kanal ve limanlarda rotayı mutlaka gözle kontrol et.</p>'));
+  root.append(h(`<p class="lead" style="font-size:12px;margin-top:-8px">${t('Derinlik: EMODnet Bathymetry (~115 m çözünürlük, Avrupa denizleri). Resmi seyir haritasının yerine geçmez; dar kanal ve limanlarda rotayı mutlaka gözle kontrol et.')}</p>`));
 
   // Kayıtlı rotalar
   const saved = planner.savedList();
   if (saved.length) {
-    root.append(h('<div class="list-title">Kayıtlı rotalar</div>'));
+    root.append(h(`<div class="list-title">${t('Kayıtlı rotalar')}</div>`));
     const l = h('<div class="list"></div>');
     saved.forEach((r) => {
       const row = h(`<div class="row">
         <span class="row-icon" style="background:#0fa3b1">${ICONS.route}</span>
-        <button class="grow saved-open" type="button"><span class="saved-name"></span><div class="muted">${r.points.length} WP · ${planner.fmtDist(r.total)} · ${new Date(r.saved).toLocaleDateString('tr-TR')}</div></button>
-        <button class="icon-btn small" type="button" aria-label="Sil"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+        <button class="grow saved-open" type="button"><span class="saved-name"></span><div class="muted">${r.points.length} WP · ${planner.fmtDist(r.total)} · ${new Date(r.saved).toLocaleDateString(LOCALE)}</div></button>
+        <button class="icon-btn small" type="button" aria-label="${t('Sil')}"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
       </div>`);
       row.querySelector('.saved-name').textContent = r.name;
-      row.querySelector('.saved-open').onclick = () => { planner.load(r.name); toast(`“${r.name}” açıldı`); };
+      row.querySelector('.saved-open').onclick = () => { planner.load(r.name); toast(t('“{n}” açıldı', { n: r.name })); };
       row.querySelector('.icon-btn').onclick = () => {
         planner.deleteSaved(r.name);
-        toast(`“${r.name}” silindi`);
+        toast(t('“{n}” silindi', { n: r.name }));
         openSheet('route');
       };
       l.append(row);
@@ -756,7 +763,7 @@ async function waterFeatures(box) {
 }
 
 async function runAuto(start, end) {
-  if (dNm(start, end) < 0.05) { toast('Başlangıç ve varış çok yakın'); return; }
+  if (dNm(start, end) < 0.05) { toast(t('Başlangıç ve varış çok yakın')); return; }
   auto.mode = 'busy';
   map.getCanvas().style.cursor = 'progress';
   planner.points = [start];
@@ -773,13 +780,13 @@ async function runAuto(start, end) {
     planner.fit();
     const tot = planner.total();
     const direct = dNm(start, end);
-    toast(`Rota hazır · ${planner.fmtDist(tot)} · ${r.points.length} WP · en sığ ${r.minDepth.toFixed(1)} m${tot > direct * 1.02 ? ` (düz hat ${planner.fmtDist(direct)})` : ''}${r.endMoved || r.startMoved ? ' · nokta en yakın uygun suya taşındı' : ''}`, 7000);
+    toast(t('Rota hazır · {d} · {n} WP · en sığ {m} m', { d: planner.fmtDist(tot), n: r.points.length, m: r.minDepth.toFixed(1) }) + (tot > direct * 1.02 ? t(' (düz hat {d})', { d: planner.fmtDist(direct) }) : '') + (r.endMoved || r.startMoved ? t(' · nokta en yakın uygun suya taşındı') : ''), 7000);
   } catch (err) {
     if (err.name === 'AbortError') return;
     auto.mode = null;
     planner.points = [start];
     planner._refresh();
-    toast(err.message || 'Rota hesaplanamadı', 5000);
+    toast(t(err.message || 'Rota hesaplanamadı'), 5000);
     console.warn(err);
   } finally {
     map.getCanvas().style.cursor = '';
@@ -791,13 +798,13 @@ async function runAuto(start, end) {
 /* ---------- Derinlik ---------- */
 const depthLayer = new DepthLayer({
   map, settings,
-  onStatus: (msg) => { if (!fix) statusText.textContent = msg || 'Harita hazır'; },
+  onStatus: (msg) => { if (!fix) statusText.textContent = msg ? t(msg) : t('Harita hazır'); },
 });
 if (map.isStyleLoaded()) depthLayer.addLayers(BASES[settings.base].dark);
 
 function depthLegend() {
   const S = settings.draft + settings.safety;
-  const el = h(`<div class="legend"><div class="legend-title">Derinlik · güvenlik derinliği ${S.toFixed(1)} m (su çekimi + pay)</div><div class="legend-bands"></div></div>`);
+  const el = h(`<div class="legend"><div class="legend-title">${t('Derinlik · güvenlik derinliği {s} m (su çekimi + pay)', { s: S.toFixed(1) })}</div><div class="legend-bands"></div></div>`);
   const bands = el.querySelector('.legend-bands');
   for (const b of depthLayer.legend()) {
     const it = h('<div class="legend-item"><span class="sw"></span><span class="lb"></span></div>');
@@ -818,19 +825,19 @@ map.on('click', (e) => {
   if (d === null) return;
   const S = settings.draft + settings.safety;
   const el = h(`<div class="depth-pop"><div class="dp-val"></div><div class="dp-sub"></div></div>`);
-  el.querySelector('.dp-val').textContent = d <= 0 ? 'Kara' : `${d.toFixed(1)} m`;
-  el.querySelector('.dp-sub').textContent = d <= 0 ? 'Deniz seviyesi üstü' : d < S ? `Güvenlik derinliğinden sığ (${S.toFixed(1)} m)` : 'Teknen için yeterli derinlik';
+  el.querySelector('.dp-val').textContent = d <= 0 ? t('Kara') : `${d.toFixed(1)} m`;
+  el.querySelector('.dp-sub').textContent = d <= 0 ? t('Deniz seviyesi üstü') : d < S ? t('Güvenlik derinliğinden sığ ({s} m)', { s: S.toFixed(1) }) : t('Teknen için yeterli derinlik');
   if (d > 0 && d < S) el.classList.add('warn');
   depthPopup = new maplibregl.Popup({ offset: 10, closeButton: false, className: 'glass-popup' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map);
 });
 
 /* ---------- Deniz ve hava koşulları ---------- */
-const flowLayer = new FlowLayer({ map, settings, onStatus: (msg) => { if (!fix && msg) statusText.textContent = msg; else if (!fix) statusText.textContent = 'Harita hazır'; } });
+const flowLayer = new FlowLayer({ map, settings, onStatus: (msg) => { if (!fix && msg) statusText.textContent = t(msg); else if (!fix) statusText.textContent = t('Harita hazır'); } });
 if (map.isStyleLoaded()) flowLayer.addLayers(BASES[settings.base].dark);
 const wx = { hour: 0, cond: null, at: null, time: 0, loading: false, error: '' };
 
 const arrowSvg = (deg) => `<svg class="wx-arrow" viewBox="0 0 24 24" style="transform:rotate(${deg}deg)"><path d="M12 3l6 8h-4v10h-4V11H6z"/></svg>`;
-const fmtLL = ([lng, lat]) => `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'K' : 'G'} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? 'D' : 'B'}`;
+const fmtLL = ([lng, lat]) => `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? t('K') : t('G')} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? t('D') : t('B')}`;
 
 async function loadConditions(force = false) {
   const p = fix ? fix.lngLat : [map.getCenter().lng, map.getCenter().lat];
@@ -849,11 +856,11 @@ async function loadConditions(force = false) {
 }
 
 function renderDataSheet(root) {
-  root.append(h('<h2>Deniz koşulları</h2>'));
-  const where = fix ? 'Konumun' : 'Harita merkezi';
+  root.append(h(`<h2>${t('Deniz koşulları')}</h2>`));
+  const where = fix ? t('Konumun') : t('Harita merkezi');
   root.append(h(`<p class="lead">${where}${wx.at ? ' · ' + fmtLL(wx.at) : ''}</p>`));
 
-  root.append(segmented([[0, 'Şimdi'], [3, '+3 sa'], [6, '+6 sa'], [12, '+12'], [24, '+24'], [48, '+48']], wx.hour, (v) => {
+  root.append(segmented([[0, t('Şimdi')], [3, t('+3 sa')], [6, t('+6 sa')], [12, '+12'], [24, '+24'], [48, '+48']], wx.hour, (v) => {
     wx.hour = v; flowLayer.setHour(v); renderCards();
   }));
   const cards = h('<div class="wx-grid"></div>');
@@ -861,33 +868,33 @@ function renderDataSheet(root) {
   const chart = h('<div></div>');
   root.append(chart);
 
-  root.append(h('<div class="list-title">Haritada göster</div>'));
-  root.append(segmented([['off', 'Kapalı'], ['wind', 'Rüzgâr'], ['wave', 'Dalga'], ['current', 'Akıntı']], flowLayer.mode, (v) => {
+  root.append(h(`<div class="list-title">${t('Haritada göster')}</div>`));
+  root.append(segmented([['off', t('Kapalı')], ['wind', t('Rüzgâr')], ['wave', t('Dalga')], ['current', t('Akıntı')]], flowLayer.mode, (v) => {
     flowLayer.setMode(v); save();
-    if (v !== 'off') toast({ wind: 'Rüzgâr okları: rüzgârın estiği yön', wave: 'Dalga okları: dalgaların ilerlediği yön', current: 'Akıntı okları: akıntının aktığı yön' }[v]);
+    if (v !== 'off') toast(t({ wind: 'Rüzgâr okları: rüzgârın estiği yön', wave: 'Dalga okları: dalgaların ilerlediği yön', current: 'Akıntı okları: akıntının aktığı yön' }[v]));
   }));
-  root.append(h(`<div class="wx-legend">${['Sakin', 'Orta', 'Kuvvetli', 'Tehlikeli'].map((t, i) => `<span><i style="background:${LEVEL_COLORS[i]}"></i>${t}</span>`).join('')}</div>`));
-  const re = h('<div class="list"><div class="row"><button class="row-btn" type="button">Verileri yenile</button></div></div>');
+  root.append(h(`<div class="wx-legend">${['Sakin', 'Orta', 'Kuvvetli', 'Tehlikeli'].map((x, i) => `<span><i style="background:${LEVEL_COLORS[i]}"></i>${t(x)}</span>`).join('')}</div>`));
+  const re = h(`<div class="list"><div class="row"><button class="row-btn" type="button">${t('Verileri yenile')}</button></div></div>`);
   re.querySelector('button').onclick = () => loadConditions(true);
   root.append(re);
-  root.append(h('<p class="lead" style="font-size:12px">Veri: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (Copernicus Marine, DWD, NOAA modelleri). Tahmindir; seyir öncesi resmi denizcilik bültenini de kontrol et.</p>'));
+  root.append(h(`<p class="lead" style="font-size:12px">${t('Veri: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (Copernicus Marine, DWD, NOAA modelleri). Tahmindir; seyir öncesi resmi denizcilik bültenini de kontrol et.')}</p>`));
 
   function renderCards() {
     cards.innerHTML = '';
     chart.innerHTML = '';
-    if (wx.loading && !wx.cond) { cards.append(h('<div class="wx-empty">Yükleniyor…</div>')); return; }
-    if (wx.error && !wx.cond) { cards.append(h(`<div class="wx-empty">${escapeHtml(wx.error)}</div>`)); return; }
+    if (wx.loading && !wx.cond) { cards.append(h(`<div class="wx-empty">${t('Yükleniyor…')}</div>`)); return; }
+    if (wx.error && !wx.cond) { cards.append(h(`<div class="wx-empty">${escapeHtml(t(wx.error))}</div>`)); return; }
     const c = wx.cond;
     if (!c) return;
     const i = hourIndex(c, wx.hour);
-    if (i < 0) { cards.append(h('<div class="wx-empty">Bu saat için veri yok</div>')); return; }
+    if (i < 0) { cards.append(h(`<div class="wx-empty">${t('Bu saat için veri yok')}</div>`)); return; }
     const card = (title, val, unit, sub, lvl) => h(`<div class="wx-card"><div class="wx-h">${title}${lvl != null ? `<i style="background:${LEVEL_COLORS[lvl]}"></i>` : ''}</div><div class="wx-v">${val}<small>${unit}</small></div><div class="wx-s">${sub}</div></div>`);
     const n = (v, d = 1) => (v == null ? '--' : v.toFixed(d));
     cards.append(
-      card('Rüzgâr', n(c.windV[i], 0), 'kn', c.windV[i] == null ? 'Veri yok' : `${arrowSvg((c.windDir[i] ?? 0) + 180)} ${compass(c.windDir[i])}’den · hamle ${n(c.gust[i], 0)} kn`, level('wind', c.windV[i])),
-      card('Dalga', n(c.waveH[i]), 'm', c.waveH[i] == null ? 'Kara / veri yok' : `${arrowSvg((c.waveDir[i] ?? 0) + 180)} ${compass(c.waveDir[i])}’den · ${n(c.waveT[i])} sn`, level('wave', c.waveH[i])),
-      card('Akıntı', n(c.curV[i]), 'kn', c.curV[i] == null ? 'Veri yok' : `${arrowSvg(c.curDir[i] ?? 0)} ${compass(c.curDir[i])} yönüne`, level('current', c.curV[i])),
-      card('Su sıcaklığı', n(c.sst[i]), '°C', c.sst[i] == null ? 'Veri yok' : 'Deniz yüzeyi', null),
+      card(t('Rüzgâr'), n(c.windV[i], 0), 'kn', c.windV[i] == null ? t('Veri yok') : `${arrowSvg((c.windDir[i] ?? 0) + 180)} ${t('{d}’den · hamle {g} kn', { d: compass(c.windDir[i]), g: n(c.gust[i], 0) })}`, level('wind', c.windV[i])),
+      card(t('Dalga'), n(c.waveH[i]), 'm', c.waveH[i] == null ? t('Kara / veri yok') : `${arrowSvg((c.waveDir[i] ?? 0) + 180)} ${t('{d}’den · {p} sn', { d: compass(c.waveDir[i]), p: n(c.waveT[i]) })}`, level('wave', c.waveH[i])),
+      card(t('Akıntı'), n(c.curV[i]), 'kn', c.curV[i] == null ? t('Veri yok') : `${arrowSvg(c.curDir[i] ?? 0)} ${t('{d} yönüne', { d: compass(c.curDir[i]) })}`, level('current', c.curV[i])),
+      card(t('Su sıcaklığı'), n(c.sst[i]), '°C', c.sst[i] == null ? t('Veri yok') : t('Deniz yüzeyi'), null),
     );
     // Önümüzdeki 24 saat
     const i0 = hourIndex(c, 0);
@@ -897,9 +904,9 @@ function renderDataSheet(root) {
     const maxH = Math.max(1, ...hours.map((k) => c.waveH[k] || 0));
     const row = (label, vals, max, kind, unit) => `<div class="wx-row"><div class="wx-row-l">${label}</div><div class="wx-bars">${vals.map((v, k) => `<span title="${v == null ? '' : v.toFixed(1) + ' ' + unit}" class="${hours[k] - i0 === wx.hour ? 'sel' : ''}" style="height:${v == null ? 0 : Math.max(6, (v / max) * 100)}%;background:${LEVEL_COLORS[level(kind, v)]}"></span>`).join('')}</div></div>`;
     chart.append(h(`<div class="wx-chart">
-      <div class="list-title" style="margin-left:0">Önümüzdeki 24 saat</div>
-      ${row(`Rüzgâr<br><b>${Math.round(maxW)}</b> kn`, hours.map((k) => c.windV[k]), maxW, 'wind', 'kn')}
-      ${row(`Dalga<br><b>${maxH.toFixed(1)}</b> m`, hours.map((k) => c.waveH[k]), maxH, 'wave', 'm')}
+      <div class="list-title" style="margin-left:0">${t('Önümüzdeki 24 saat')}</div>
+      ${row(`${t('Rüzgâr')}<br><b>${Math.round(maxW)}</b> kn`, hours.map((k) => c.windV[k]), maxW, 'wind', 'kn')}
+      ${row(`${t('Dalga')}<br><b>${maxH.toFixed(1)}</b> m`, hours.map((k) => c.waveH[k]), maxH, 'wave', 'm')}
       <div class="wx-hours">${hours.map((k, j) => `<span>${j % 6 === 0 ? c.time[k].slice(11, 13) : ''}</span>`).join('')}</div>
     </div>`));
   }

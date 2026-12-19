@@ -55,7 +55,10 @@ export function hourIndex(c, offsetH = 0) {
   return i;
 }
 
-const DIRS = ['K', 'KKD', 'KD', 'DKD', 'D', 'DGD', 'GD', 'GGD', 'G', 'GGB', 'GB', 'BGB', 'B', 'BKB', 'KB', 'KKB'];
+import { LANG } from './i18n.js';
+const DIRS = LANG === 'tr'
+  ? ['K', 'KKD', 'KD', 'DKD', 'D', 'DGD', 'GD', 'GGD', 'G', 'GGB', 'GB', 'BGB', 'B', 'BKB', 'KB', 'KKB']
+  : ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 export const compass = (deg) => (deg == null ? '--' : DIRS[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16]);
 
 /** Renk seviyeleri (yeşil → kırmızı) */
