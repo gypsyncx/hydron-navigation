@@ -331,6 +331,29 @@ body.has-route-bar .maplibregl-ctrl-bottom-left, body.has-route-bar .maplibregl-
 .dp-sub { font-size: 11.5px; color: var(--text-2); font-weight: 600; }
 .depth-pop.warn .dp-val { color: #ff3b30; }
 
+.wx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.wx-card { background: var(--fill); border-radius: 16px; padding: 12px 14px; }
+.wx-h { font-size: 12px; font-weight: 700; color: var(--text-2); display: flex; align-items: center; justify-content: space-between; }
+.wx-h i { width: 9px; height: 9px; border-radius: 50%; }
+.wx-v { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--navy); line-height: 1.15; }
+:root.dark .wx-v { color: #fff; }
+.wx-v small { font-size: 14px; font-weight: 700; color: var(--text-2); margin-left: 3px; }
+.wx-s { font-size: 12px; color: var(--text-2); font-weight: 600; display: flex; align-items: center; gap: 4px; min-height: 18px; }
+.wx-arrow { width: 16px; height: 16px; fill: var(--blue); stroke: none; flex: none; }
+.wx-empty { grid-column: 1 / -1; text-align: center; color: var(--text-2); padding: 24px 0; }
+.wx-chart { background: var(--fill); border-radius: 16px; padding: 12px 14px 8px; margin-bottom: 16px; }
+.wx-row { display: flex; gap: 8px; align-items: stretch; height: 52px; margin-bottom: 6px; }
+.wx-row-l { width: 52px; font-size: 11px; color: var(--text-2); line-height: 1.25; flex: none; }
+.wx-row-l b { color: var(--text); font-size: 13px; }
+.wx-bars { flex: 1; display: flex; align-items: flex-end; gap: 2px; }
+.wx-bars span { flex: 1; border-radius: 3px 3px 1px 1px; opacity: 0.85; min-width: 0; }
+.wx-bars span.sel { opacity: 1; outline: 2px solid var(--navy); outline-offset: 1px; }
+.wx-hours { display: flex; gap: 2px; margin-left: 60px; font-size: 10px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.wx-hours span { flex: 1; min-width: 0; overflow: visible; white-space: nowrap; }
+.wx-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); margin: -6px 0 14px 4px; }
+.wx-legend span { display: flex; align-items: center; gap: 5px; }
+.wx-legend i { width: 9px; height: 9px; border-radius: 50%; }
+
 @keyframes riseBar { from { transform: translateY(30px); opacity: 0; } }
 @keyframes dropIn { from { transform: translateY(-30px); opacity: 0; } }
 @keyframes slideLeft { from { transform: translateX(40px); opacity: 0; } }

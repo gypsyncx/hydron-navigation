@@ -8,6 +8,8 @@ import { RoutePlanner } from './route.js';
 import { distanceNm as dNm } from './geo.js';
 import { DepthLayer } from './depth.js';
 import * as AR from './autoroute.js';
+import { FlowLayer } from './wxlayer.js';
+import { fetchConditions, hourIndex, compass, level, LEVEL_COLORS } from './weather.js';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -22,6 +24,7 @@ const DEFAULTS = {
   sim: false,             // simülasyon modu
   planSpeed: 6,           // ETA için planlanan hız (kn)
   depth: true,            // derinlik görünümü
+  wxMode: 'off',          // haritada rüzgâr/dalga/akıntı okları
   draft: 2.0,             // tekne su çekimi (m)
   safety: 1.0,            // salma altı güvenlik payı (m)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
@@ -94,6 +97,7 @@ function addNavLayers() {
 map.on('style.load', () => {
   depthLayer?.addLayers(BASES[settings.base].dark);
   addSeamarks();
+  flowLayer?.addLayers(BASES[settings.base].dark);
   planner?.addLayers(BASES[settings.base].dark);
   addNavLayers();
   // Denizi biraz daha "deniz mavisi" yap (açık stillerde)
@@ -278,21 +282,7 @@ const SHEETS = {
 
   route(root) { renderRouteSheet(root); },
 
-  data(root) {
-    root.append(
-      h('<h2>Deniz verileri</h2>'),
-      h('<p class="lead">Bulunduğun bölge ve rota üzerindeki deniz koşulları.</p>'),
-    );
-    const l = h('<div class="list"></div>');
-    l.append(
-      h(`<div class="row"><span class="row-icon" style="background:#0b2545">${ICONS.depth}</span><span class="grow">Derinlik<div class="muted">EMODnet batimetri · haritada açık · Katmanlar’dan yönet</div></span><span class="badge-soon" style="color:#34c759;background:rgba(52,199,89,.15)">Açık</span></div>`),
-      soonRow(ICONS.temp, '#ff3b30', 'Deniz suyu sıcaklığı', 'Saatlik tahmin'),
-      soonRow(ICONS.wave, '#5ac8fa', 'Dalga', 'Yükseklik, yön, periyot'),
-      soonRow(ICONS.current, '#5856d6', 'Akıntı', 'Hız ve yön'),
-      soonRow(ICONS.wind, '#8e8e93', 'Rüzgâr', 'Hız, hamle ve yön'),
-    );
-    root.append(l);
-  },
+  data(root) { renderDataSheet(root); },
 
   settings(root) {
     root.append(h('<h2>Ayarlar</h2>'));
@@ -833,6 +823,89 @@ map.on('click', (e) => {
   if (d > 0 && d < S) el.classList.add('warn');
   depthPopup = new maplibregl.Popup({ offset: 10, closeButton: false, className: 'glass-popup' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map);
 });
+
+/* ---------- Deniz ve hava koşulları ---------- */
+const flowLayer = new FlowLayer({ map, settings, onStatus: (msg) => { if (!fix && msg) statusText.textContent = msg; else if (!fix) statusText.textContent = 'Harita hazır'; } });
+if (map.isStyleLoaded()) flowLayer.addLayers(BASES[settings.base].dark);
+const wx = { hour: 0, cond: null, at: null, time: 0, loading: false, error: '' };
+
+const arrowSvg = (deg) => `<svg class="wx-arrow" viewBox="0 0 24 24" style="transform:rotate(${deg}deg)"><path d="M12 3l6 8h-4v10h-4V11H6z"/></svg>`;
+const fmtLL = ([lng, lat]) => `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'K' : 'G'} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? 'D' : 'B'}`;
+
+async function loadConditions(force = false) {
+  const p = fix ? fix.lngLat : [map.getCenter().lng, map.getCenter().lat];
+  const fresh = wx.cond && Date.now() - wx.time < 30 * 60000 && dNm(wx.at, p) < 3;
+  if (fresh && !force) return;
+  wx.loading = true; wx.error = '';
+  if (currentSheet === 'data') openSheet('data');
+  try {
+    [wx.cond] = await fetchConditions([p]);
+    wx.at = p; wx.time = Date.now();
+  } catch (e) {
+    wx.error = e.message;
+  }
+  wx.loading = false;
+  if (currentSheet === 'data') openSheet('data');
+}
+
+function renderDataSheet(root) {
+  root.append(h('<h2>Deniz koşulları</h2>'));
+  const where = fix ? 'Konumun' : 'Harita merkezi';
+  root.append(h(`<p class="lead">${where}${wx.at ? ' · ' + fmtLL(wx.at) : ''}</p>`));
+
+  root.append(segmented([[0, 'Şimdi'], [3, '+3 sa'], [6, '+6 sa'], [12, '+12'], [24, '+24'], [48, '+48']], wx.hour, (v) => {
+    wx.hour = v; flowLayer.setHour(v); renderCards();
+  }));
+  const cards = h('<div class="wx-grid"></div>');
+  root.append(cards);
+  const chart = h('<div></div>');
+  root.append(chart);
+
+  root.append(h('<div class="list-title">Haritada göster</div>'));
+  root.append(segmented([['off', 'Kapalı'], ['wind', 'Rüzgâr'], ['wave', 'Dalga'], ['current', 'Akıntı']], flowLayer.mode, (v) => {
+    flowLayer.setMode(v); save();
+    if (v !== 'off') toast({ wind: 'Rüzgâr okları: rüzgârın estiği yön', wave: 'Dalga okları: dalgaların ilerlediği yön', current: 'Akıntı okları: akıntının aktığı yön' }[v]);
+  }));
+  root.append(h(`<div class="wx-legend">${['Sakin', 'Orta', 'Kuvvetli', 'Tehlikeli'].map((t, i) => `<span><i style="background:${LEVEL_COLORS[i]}"></i>${t}</span>`).join('')}</div>`));
+  const re = h('<div class="list"><div class="row"><button class="row-btn" type="button">Verileri yenile</button></div></div>');
+  re.querySelector('button').onclick = () => loadConditions(true);
+  root.append(re);
+  root.append(h('<p class="lead" style="font-size:12px">Veri: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (Copernicus Marine, DWD, NOAA modelleri). Tahmindir; seyir öncesi resmi denizcilik bültenini de kontrol et.</p>'));
+
+  function renderCards() {
+    cards.innerHTML = '';
+    chart.innerHTML = '';
+    if (wx.loading && !wx.cond) { cards.append(h('<div class="wx-empty">Yükleniyor…</div>')); return; }
+    if (wx.error && !wx.cond) { cards.append(h(`<div class="wx-empty">${escapeHtml(wx.error)}</div>`)); return; }
+    const c = wx.cond;
+    if (!c) return;
+    const i = hourIndex(c, wx.hour);
+    if (i < 0) { cards.append(h('<div class="wx-empty">Bu saat için veri yok</div>')); return; }
+    const card = (title, val, unit, sub, lvl) => h(`<div class="wx-card"><div class="wx-h">${title}${lvl != null ? `<i style="background:${LEVEL_COLORS[lvl]}"></i>` : ''}</div><div class="wx-v">${val}<small>${unit}</small></div><div class="wx-s">${sub}</div></div>`);
+    const n = (v, d = 1) => (v == null ? '--' : v.toFixed(d));
+    cards.append(
+      card('Rüzgâr', n(c.windV[i], 0), 'kn', c.windV[i] == null ? 'Veri yok' : `${arrowSvg((c.windDir[i] ?? 0) + 180)} ${compass(c.windDir[i])}’den · hamle ${n(c.gust[i], 0)} kn`, level('wind', c.windV[i])),
+      card('Dalga', n(c.waveH[i]), 'm', c.waveH[i] == null ? 'Kara / veri yok' : `${arrowSvg((c.waveDir[i] ?? 0) + 180)} ${compass(c.waveDir[i])}’den · ${n(c.waveT[i])} sn`, level('wave', c.waveH[i])),
+      card('Akıntı', n(c.curV[i]), 'kn', c.curV[i] == null ? 'Veri yok' : `${arrowSvg(c.curDir[i] ?? 0)} ${compass(c.curDir[i])} yönüne`, level('current', c.curV[i])),
+      card('Su sıcaklığı', n(c.sst[i]), '°C', c.sst[i] == null ? 'Veri yok' : 'Deniz yüzeyi', null),
+    );
+    // Önümüzdeki 24 saat
+    const i0 = hourIndex(c, 0);
+    if (i0 < 0) return;
+    const hours = [...Array(24).keys()].map((k) => i0 + k).filter((k) => k < c.time.length);
+    const maxW = Math.max(10, ...hours.map((k) => c.windV[k] || 0));
+    const maxH = Math.max(1, ...hours.map((k) => c.waveH[k] || 0));
+    const row = (label, vals, max, kind, unit) => `<div class="wx-row"><div class="wx-row-l">${label}</div><div class="wx-bars">${vals.map((v, k) => `<span title="${v == null ? '' : v.toFixed(1) + ' ' + unit}" class="${hours[k] - i0 === wx.hour ? 'sel' : ''}" style="height:${v == null ? 0 : Math.max(6, (v / max) * 100)}%;background:${LEVEL_COLORS[level(kind, v)]}"></span>`).join('')}</div></div>`;
+    chart.append(h(`<div class="wx-chart">
+      <div class="list-title" style="margin-left:0">Önümüzdeki 24 saat</div>
+      ${row(`Rüzgâr<br><b>${Math.round(maxW)}</b> kn`, hours.map((k) => c.windV[k]), maxW, 'wind', 'kn')}
+      ${row(`Dalga<br><b>${maxH.toFixed(1)}</b> m`, hours.map((k) => c.waveH[k]), maxH, 'wave', 'm')}
+      <div class="wx-hours">${hours.map((k, j) => `<span>${j % 6 === 0 ? c.time[k].slice(11, 13) : ''}</span>`).join('')}</div>
+    </div>`));
+  }
+  renderCards();
+  if (!wx.loading) loadConditions();
+}
 
 function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 renderRouteBar();
