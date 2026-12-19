@@ -42,7 +42,7 @@ function applyTheme() {
 prefersDark.addEventListener('change', applyTheme);
 
 /* ---------- Harita ---------- */
-const map = new maplibregl.Map({
+const map = (window.__map = new maplibregl.Map({
   container: 'map',
   style: BASES[settings.base].url,
   center: settings.view.center,
@@ -52,7 +52,7 @@ const map = new maplibregl.Map({
   maxPitch: 0,
   dragRotate: true,
   touchPitch: false,
-});
+}));
 const scaleCtrl = new maplibregl.ScaleControl({ unit: settings.distUnit === 'nm' ? 'nautical' : 'metric', maxWidth: 110 });
 map.addControl(scaleCtrl, 'bottom-left');
 
@@ -574,17 +574,30 @@ function renderRouteSheet(root) {
     const navBtn = h(`<button class="big-btn" type="button">${planner.activeIdx !== null ? 'Seyri bitir' : 'Seyre başla'}</button>`);
     navBtn.onclick = () => {
       if (planner.activeIdx !== null) return planner.stopNav();
-      planner.startNav();
       closeSheet();
-      if (!gps.active) {
-        // Simülasyonda tekne rotanın başından yola çıksın
-        if (settings.sim && !fix) map.jumpTo({ center: planner.points[0] });
+      if (settings.sim) {
+        // Simülasyonda sanal tekne her zaman rotanın başından yola çıksın
+        // (aksi halde bulunduğu yerden sıradaki noktaya dümdüz, adaların üzerinden gider)
+        gps.stop();
+        fix = null;
+        map.jumpTo({ center: planner.points[0] });
+        planner.startNav();
         startGps();
+      } else {
+        planner.startNav();
+        if (!gps.active) startGps();
       }
     };
     const edit = h('<button class="big-btn secondary" type="button">Düzenle</button>');
     edit.onclick = () => { closeSheet(); planner.startEditing(); planner.fit(); };
-    acts.append(navBtn, edit);
+    const del = h('<button class="big-btn secondary danger" type="button">Sil</button>');
+    del.onclick = () => {
+      const name = planner.name;
+      if (name) planner.deleteSaved(name);
+      planner.clear();
+      toast(name ? `“${name}” silindi` : 'Rota silindi');
+    };
+    acts.append(navBtn, edit, del);
     root.append(acts);
     const re = h('<button class="big-btn secondary" type="button" style="margin-top:-6px">Engellerden kaçınarak yeniden hesapla</button>');
     re.onclick = () => { closeSheet(); runAuto(pts[0], pts[pts.length - 1]); };
@@ -632,9 +645,7 @@ function renderRouteSheet(root) {
     rev.querySelector('button').onclick = () => planner.reverse();
     const fitB = h('<div class="row"><button class="row-btn" type="button">Rotanın tamamını göster</button></div>');
     fitB.querySelector('button').onclick = () => { closeSheet(); planner.fit(); };
-    const clr = h('<div class="row"><button class="row-btn danger" type="button">Rotayı kapat</button></div>');
-    clr.querySelector('button').onclick = () => { planner.clear(); toast('Rota kapatıldı (kayıtlı rotalar duruyor)'); };
-    more.append(rev, fitB, clr);
+    more.append(rev, fitB);
     root.append(more);
   }
 
@@ -716,17 +727,26 @@ map.on('click', (e) => {
   }
 });
 
+/** Arama alanını ekrana sığdırıp haritanın su poligonlarını toplar (kıyı çizgileri) */
+async function waterFeatures(box) {
+  map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: 0, duration: 0 });
+  await new Promise((r) => { if (map.loaded() && map.areTilesLoaded()) r(); else map.once('idle', r); });
+  if (!map.getSource('openmaptiles')) return null;
+  const f = map.querySourceFeatures('openmaptiles', { sourceLayer: 'water' });
+  return f.length ? f : null;
+}
+
 async function runAuto(start, end) {
   if (dNm(start, end) < 0.05) { toast('Başlangıç ve varış çok yakın'); return; }
   auto.mode = 'busy';
   map.getCanvas().style.cursor = 'progress';
-  planner.points = [start, end];
+  planner.points = [start];
   planner._refresh();
   renderRouteBar();
   auto.ctrl = new AbortController();
   try {
     const { autoRoute } = await import('./autoroute.js'); // yalnızca gerektiğinde yüklenir
-    const r = await autoRoute(start, end, minDepth(), auto.ctrl.signal);
+    const r = await autoRoute(start, end, minDepth(), auto.ctrl.signal, waterFeatures);
     planner.points = r.points;
     planner.name = '';
     auto.mode = null;
@@ -758,3 +778,4 @@ applyTheme();
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`));
 }
+window.__hydron = { runAuto: (a, b) => runAuto(a, b), planner };

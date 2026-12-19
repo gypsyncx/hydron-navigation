@@ -265,6 +265,8 @@ body.has-route-bar .toast { bottom: calc(176px + var(--safe-bottom)); }
 .rb-btn:disabled { opacity: 0.4; }
 .big-btn { width: 100%; padding: 14px; font-size: 16px; margin-bottom: 16px; }
 .actions { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+.actions:has(> :nth-child(3)) { grid-template-columns: 1.6fr 1fr 0.8fr; }
+.big-btn.secondary.danger { color: #ff3b30; }
 .actions .big-btn { margin-bottom: 16px; }
 .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { transition: bottom 0.3s; }
 body.has-route-bar .maplibregl-ctrl-bottom-left, body.has-route-bar .maplibregl-ctrl-bottom-right { bottom: calc(160px + var(--safe-bottom)) !important; }

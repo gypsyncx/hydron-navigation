@@ -19,8 +19,17 @@ export async function fetchDepthGrid(bbox, signal) {
   const url = `${WCS}?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&CoverageId=emodnet__mean` +
     `&SUBSET=Lat(${s.toFixed(6)},${n.toFixed(6)})&SUBSET=Long(${w.toFixed(6)},${e.toFixed(6)})` +
     `&FORMAT=image%2Ftiff${scale < 1 ? `&SCALEFACTOR=${scale.toFixed(4)}` : ''}`;
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error('Derinlik verisi alınamadı');
+  let res;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(url, { signal });
+      if (res.ok || attempt >= 2) break;
+    } catch (err) {
+      if (err.name === 'AbortError' || attempt >= 2) throw err.name === 'AbortError' ? err : new Error('Derinlik sunucusuna ulaşılamadı, internet bağlantını kontrol edip tekrar dene');
+    }
+    await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+  }
+  if (!res.ok) throw new Error('Derinlik verisi alınamadı, biraz sonra tekrar dene');
   const type = res.headers.get('content-type') || '';
   if (!type.includes('tiff')) throw new Error('Bu bölge için derinlik verisi yok (EMODnet yalnızca Avrupa denizlerini kapsar)');
   const tiff = await fromArrayBuffer(await res.arrayBuffer());
@@ -67,7 +76,7 @@ class Heap {
  * grid: fetchDepthGrid sonucu; minDepth: geçilebilir en az derinlik (m, pozitif)
  * start/end: [lng, lat]. Dönüş: { points, minDepthOnRoute } ya da hata fırlatır.
  */
-export function findRoute(grid, start, end, minDepth) {
+export function findRoute(grid, start, end, minDepth, water = null) {
   const { data, width: W, height: H, west, north, east, south } = grid;
   const dx = (east - west) / W, dy = (north - south) / H;
   const N = W * H;
@@ -75,6 +84,13 @@ export function findRoute(grid, start, end, minDepth) {
   // Geçilebilirlik: derinlik >= minDepth (deniz değerleri negatif)
   const free = new Uint8Array(N);
   for (let i = 0; i < N; i++) { const v = data[i]; free[i] = !Number.isNaN(v) && v <= -minDepth ? 1 : 0; }
+
+  // Haritanın kıyı çizgileri: su poligonu dışında kalan her hücre kara sayılır.
+  // Derinlik verisi küçük adaları kaçırabildiği için ikinci, daha hassas bir kontrol.
+  if (water) {
+    const mask = rasterizeWater(water, grid);
+    for (let i = 0; i < N; i++) if (!mask[i]) free[i] = 0;
+  }
 
   // Engellere yakınlık (BFS ile hücre mesafesi, BUFFER'a kadar)
   const near = new Uint8Array(N).fill(255);
@@ -221,6 +237,46 @@ export function findRoute(grid, start, end, minDepth) {
   return { points: pts.map(([a, b]) => [+a.toFixed(6), +b.toFixed(6)]), minDepth: minOnRoute, startMoved, endMoved };
 }
 
+/**
+ * Su poligonlarını (GeoJSON) ızgaraya çizer. Hücre ancak büyük ölçüde suysa "su" sayılır;
+ * böylece küçük adalar ve kıyı şeridi de engel olarak kalır.
+ */
+function rasterizeWater(features, grid) {
+  const { width: W, height: H, west, north, east, south } = grid;
+  const S = 3; // hücre başına 3x3 örnek: ince adalar kaybolmasın
+  const cw = W * S, ch = H * S;
+  const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement('canvas'), { width: cw, height: ch });
+  const ctx = canvas.getContext('2d');
+  const sx = cw / (east - west), sy = ch / (north - south);
+  ctx.fillStyle = '#000';
+  for (const f of features) {
+    const g = f.geometry;
+    if (!g) continue;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    ctx.beginPath();
+    for (const poly of polys) {
+      for (const ring of poly) {
+        ring.forEach(([x, y], k) => {
+          const px = (x - west) * sx, py = (north - y) * sy;
+          k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+        });
+        ctx.closePath();
+      }
+    }
+    ctx.fill('evenodd');
+  }
+  const img = ctx.getImageData(0, 0, cw, ch).data;
+  const mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let water = 0;
+    for (let oy = 0; oy < S; oy++) for (let ox = 0; ox < S; ox++) {
+      if (img[((y * S + oy) * cw + x * S + ox) * 4 + 3] > 127) water++;
+    }
+    mask[y * W + x] = water === S * S ? 1 : 0; // tamamı su olmalı
+  }
+  return mask;
+}
+
 /** Başlangıç ve varış için uygun bir arama alanı (bbox) */
 export function searchBox(a, b) {
   const w = Math.min(a[0], b[0]), e = Math.max(a[0], b[0]);
@@ -229,9 +285,10 @@ export function searchBox(a, b) {
   return [w - pad, s - pad, e + pad, n + pad];
 }
 
-export async function autoRoute(start, end, minDepth, signal) {
+export async function autoRoute(start, end, minDepth, signal, getWater = null) {
   const span = Math.max(Math.abs(start[0] - end[0]), Math.abs(start[1] - end[1]));
   if (span > 4) throw new Error('Otomatik rota şimdilik en fazla ~200 nm mesafe için çalışıyor');
-  const grid = await fetchDepthGrid(searchBox(start, end), signal);
-  return findRoute(grid, start, end, minDepth);
+  const box = searchBox(start, end);
+  const [grid, water] = await Promise.all([fetchDepthGrid(box, signal), getWater ? getWater(box) : null]);
+  return findRoute(grid, start, end, minDepth, water);
 }
