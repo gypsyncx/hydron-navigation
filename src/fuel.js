@@ -86,13 +86,16 @@ export class FuelLayer {
     if (this.loading.has(key)) return;
     this.loading.add(key);
     const bb = `(${y * TILE},${x * TILE},${(y + 1) * TILE},${(x + 1) * TILE})`;
-    const q = `[out:json][timeout:40];(nwr["waterway"="fuel"]${bb};nwr["seamark:small_craft_facility:category"~"fuel"]${bb};nwr["amenity"="fuel"]["boat"~"yes|only"]${bb};)->.a;.a out center tags;` +
-      `(way["leisure"="marina"]${bb};node["leisure"="marina"]${bb};)->.m;nwr(around.m:150)["amenity"="fuel"]->.b;(.b; - .a;)->.c;.c out center tags;`;
+    // Hızlı sorgu: marinalar ve tüm akaryakıt noktaları; marinaya yakınlık tarayıcıda hesaplanır
+    const q = `[out:json][timeout:30];(nwr["waterway"="fuel"]${bb};nwr["seamark:small_craft_facility:category"~"fuel"]${bb};nwr["amenity"="fuel"]${bb};nwr["leisure"="marina"]${bb};);out center tags;`;
     try {
       const res = await fetch(OVERPASS, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
       if (!res.ok) throw new Error(res.status);
       const j = await res.json();
-      const items = j.elements.map(parseStation).filter(Boolean);
+      const marinas = j.elements.filter((e) => e.tags?.leisure === 'marina').map((e) => [e.lon ?? e.center?.lon, e.lat ?? e.center?.lat]);
+      const near = (ll) => marinas.some(([x, y]) => Math.hypot((x - ll[0]) * Math.cos((y * Math.PI) / 180), y - ll[1]) * 111320 < 350);
+      const items = j.elements.filter((e) => e.tags?.leisure !== 'marina').map(parseStation)
+        .filter((st) => st && (st.marine || near(st.lngLat)));
       items.forEach((s) => this.stations.set(s.id, s));
       try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), items })); } catch {}
     } catch (err) {
