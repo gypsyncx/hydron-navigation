@@ -5,6 +5,7 @@ import './style.css';
 import { GpsSource } from './gps.js';
 import { circle, distanceNm, NM_TO_KM } from './geo.js';
 import { RoutePlanner } from './route.js';
+import { distanceNm as dNm } from './geo.js';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -18,6 +19,8 @@ const DEFAULTS = {
   track: true,            // iz kaydı
   sim: false,             // simülasyon modu
   planSpeed: 6,           // ETA için planlanan hız (kn)
+  draft: 2.0,             // tekne su çekimi (m)
+  safety: 1.0,            // salma altı güvenlik payı (m)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
 };
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('hydron.settings') || '{}') };
@@ -487,7 +490,18 @@ planner._renderMarkers();
 function renderRouteBar() {
   const nav = planner.nav();
   const n = planner.points.length;
-  if (planner.editing) {
+  if (auto.mode) {
+    routeBar.innerHTML = '';
+    const title = auto.mode === 'busy' ? 'Rota hesaplanıyor…' : auto.mode === 'start' ? 'Başlangıç noktasına dokun' : 'Varış noktasına dokun';
+    const sub = auto.mode === 'busy' ? 'Derinlik verisi indiriliyor, kara ve sığlıklar ayıklanıyor'
+      : `Kara ve ${minDepth().toFixed(1)} m’den sığ sular atlanacak`;
+    routeBar.append(
+      h(`<div class="rb-main"><div class="rb-title">${title}</div><div class="rb-sub">${sub}</div></div>`),
+      h('<button class="rb-btn secondary" id="rbCancel" type="button">İptal</button>'),
+    );
+    $('rbCancel').onclick = cancelAuto;
+    routeBar.hidden = false;
+  } else if (planner.editing) {
     const tot = planner.total();
     const spd = planner.speed();
     routeBar.innerHTML = '';
@@ -518,14 +532,14 @@ function renderRouteBar() {
   document.body.classList.toggle('has-route-bar', !routeBar.hidden);
 }
 
-function stepper(value, onChange) {
+function stepper(value, onChange, { unit = 'kn', step = 0.5, min = 0.5, max = 40 } = {}) {
   const el = h(`<div class="stepper"><button type="button" aria-label="Azalt">−</button><span></span><button type="button" aria-label="Artır">+</button></div>`);
   const [minus, plus] = el.querySelectorAll('button');
   const span = el.querySelector('span');
   let v = value;
-  const show = () => { span.textContent = `${v.toFixed(1)} kn`; };
-  minus.onclick = () => { v = Math.max(0.5, v - 0.5); show(); onChange(v); };
-  plus.onclick = () => { v = Math.min(40, v + 0.5); show(); onChange(v); };
+  const show = () => { span.textContent = `${v.toFixed(1)} ${unit}`; };
+  minus.onclick = () => { v = Math.max(min, +(v - step).toFixed(2)); show(); onChange(v); };
+  plus.onclick = () => { v = Math.min(max, +(v + step).toFixed(2)); show(); onChange(v); };
   show();
   return el;
 }
@@ -538,9 +552,13 @@ function renderRouteSheet(root) {
 
   if (pts.length < 2) {
     root.append(h('<p class="lead">Haritaya dokunarak waypoint ekle. Her bacağın mesafesi, kerterizi, toplam mesafe ve tahmini süre burada görünecek.</p>'));
-    const b = h('<button class="big-btn" type="button">Yeni rota oluştur</button>');
+    const acts = h('<div class="actions"></div>');
+    const a = h('<button class="big-btn" type="button">Otomatik rota</button>');
+    a.onclick = () => { closeSheet(); startAuto(); };
+    const b = h('<button class="big-btn secondary" type="button">Elle çiz</button>');
     b.onclick = () => { closeSheet(); planner.startEditing(); };
-    root.append(b);
+    acts.append(a, b);
+    root.append(h('<p class="lead"><b>Otomatik rota:</b> başlangıç ve varışı seç, Hydron ada, kara ve sığlıklardan kaçınan en kısa yolu çizsin. GPS açıksa başlangıç bulunduğun yerdir.</p>'), acts);
   } else {
     const spd = planner.speed();
     // Özet
@@ -568,6 +586,11 @@ function renderRouteSheet(root) {
     edit.onclick = () => { closeSheet(); planner.startEditing(); planner.fit(); };
     acts.append(navBtn, edit);
     root.append(acts);
+    const re = h('<button class="big-btn secondary" type="button" style="margin-top:-6px">Engellerden kaçınarak yeniden hesapla</button>');
+    re.onclick = () => { closeSheet(); runAuto(pts[0], pts[pts.length - 1]); };
+    const nw = h('<button class="big-btn secondary" type="button" style="margin-top:-6px">Yeni otomatik rota</button>');
+    nw.onclick = () => { closeSheet(); startAuto(); };
+    root.append(re, nw);
 
     // Bacak tablosu
     root.append(h('<div class="list-title">Bacaklar</div>'));
@@ -615,6 +638,17 @@ function renderRouteSheet(root) {
     root.append(more);
   }
 
+  // Tekne / güvenlik
+  root.append(h('<div class="list-title">Otomatik rota · tekne</div>'));
+  const tk = h('<div class="list"></div>');
+  const r1 = h('<div class="row"><span class="grow">Su çekimi<div class="muted">Teknenin salma derinliği</div></span></div>');
+  r1.append(stepper(settings.draft, (v) => { settings.draft = v; save(); }, { unit: 'm', step: 0.1, min: 0.3, max: 15 }));
+  const r2 = h('<div class="row"><span class="grow">Güvenlik payı<div class="muted">Salma altında bırakılacak su</div></span></div>');
+  r2.append(stepper(settings.safety, (v) => { settings.safety = v; save(); }, { unit: 'm', step: 0.5, min: 0, max: 10 }));
+  tk.append(r1, r2);
+  root.append(tk);
+  root.append(h('<p class="lead" style="font-size:12px;margin-top:-8px">Derinlik: EMODnet Bathymetry (~115 m çözünürlük, Avrupa denizleri). Resmi seyir haritasının yerine geçmez; dar kanal ve limanlarda rotayı mutlaka gözle kontrol et.</p>'));
+
   // Kayıtlı rotalar
   const saved = planner.savedList();
   if (saved.length) {
@@ -636,6 +670,82 @@ function renderRouteSheet(root) {
       l.append(row);
     });
     root.append(l);
+  }
+}
+
+/* ---------- Otomatik rota ---------- */
+const auto = { mode: null, start: null, ctrl: null };
+const minDepth = () => settings.draft + settings.safety;
+
+function startAuto() {
+  planner.stopNav();
+  if (planner.editing) planner.stopEditing();
+  if (fix) {
+    auto.start = fix.lngLat;
+    auto.mode = 'end';
+    planner.points = [fix.lngLat];
+  } else {
+    auto.start = null;
+    auto.mode = 'start';
+    planner.points = [];
+  }
+  planner.name = '';
+  planner._refresh();
+  map.getCanvas().style.cursor = 'crosshair';
+  renderRouteBar();
+}
+function cancelAuto() {
+  const wasBusy = auto.mode === 'busy';
+  auto.ctrl?.abort();
+  auto.mode = null;
+  map.getCanvas().style.cursor = '';
+  if (wasBusy || planner.points.length < 2) planner.clear();
+  renderRouteBar();
+}
+map.on('click', (e) => {
+  if (auto.mode !== 'start' && auto.mode !== 'end') return;
+  const p = [+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)];
+  if (auto.mode === 'start') {
+    auto.start = p;
+    auto.mode = 'end';
+    planner.points = [p];
+    planner._refresh();
+    renderRouteBar();
+  } else {
+    runAuto(auto.start, p);
+  }
+});
+
+async function runAuto(start, end) {
+  if (dNm(start, end) < 0.05) { toast('Başlangıç ve varış çok yakın'); return; }
+  auto.mode = 'busy';
+  map.getCanvas().style.cursor = 'progress';
+  planner.points = [start, end];
+  planner._refresh();
+  renderRouteBar();
+  auto.ctrl = new AbortController();
+  try {
+    const { autoRoute } = await import('./autoroute.js'); // yalnızca gerektiğinde yüklenir
+    const r = await autoRoute(start, end, minDepth(), auto.ctrl.signal);
+    planner.points = r.points;
+    planner.name = '';
+    auto.mode = null;
+    planner._refresh();
+    planner.fit();
+    const tot = planner.total();
+    const direct = dNm(start, end);
+    toast(`Rota hazır · ${planner.fmtDist(tot)} · ${r.points.length} WP · en sığ ${r.minDepth.toFixed(1)} m${tot > direct * 1.02 ? ` (düz hat ${planner.fmtDist(direct)})` : ''}${r.endMoved || r.startMoved ? ' · nokta en yakın uygun suya taşındı' : ''}`, 7000);
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    auto.mode = null;
+    planner.points = [start];
+    planner._refresh();
+    toast(err.message || 'Rota hesaplanamadı', 5000);
+    console.warn(err);
+  } finally {
+    map.getCanvas().style.cursor = '';
+    auto.ctrl = null;
+    renderRouteBar();
   }
 }
 
