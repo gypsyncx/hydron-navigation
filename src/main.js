@@ -87,7 +87,8 @@ function addNavLayers() {
   map.addLayer({
     id: 'track', type: 'line', source: 'track',
     layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': BASES[settings.base].dark ? '#3ccfd8' : '#0b2545', 'line-width': 3, 'line-opacity': 0.8, 'line-dasharray': [1, 1.6] },
+    // İz: rotayla karışmasın diye ince, mor, noktalı
+    paint: { 'line-color': '#af52de', 'line-width': 2.5, 'line-opacity': 0.75, 'line-dasharray': [0.1, 1.8] },
   });
 }
 map.on('style.load', () => {
@@ -314,14 +315,14 @@ const SHEETS = {
     root.append(h('<div class="list-title">GPS</div>'));
     const g = h('<div class="list"></div>');
     g.append(
-      switchRow(ICONS.track, '#0b2545', 'İz kaydı', settings.track, (on) => { settings.track = on; save(); }),
+      switchRow(ICONS.track, '#af52de', 'İz kaydı<div class="muted">Geçtiğin yol, haritada mor noktalı çizgi</div>', settings.track, (on) => { settings.track = on; save(); }),
       switchRow(ICONS.sim, '#af52de', 'Simülasyon modu<div class="muted">Masada denemek için sanal tekne</div>', settings.sim, (on) => {
         settings.sim = on; save();
         if (gps.active) startGps();
       }),
     );
     const clear = h('<div class="row"><button class="row-btn danger" type="button">İzi temizle</button></div>');
-    clear.querySelector('button').onclick = () => { trackCoords = []; trackLenNm = 0; saveTrack(); refreshTrack(); updateInstruments(); toast('İz temizlendi'); };
+    clear.querySelector('button').onclick = () => { trackSegs = []; trackCoords = null; if (gps.active) newTrackSegment(); trackLenNm = 0; saveTrack(); refreshTrack(); updateInstruments(); toast('İz temizlendi'); };
     const stop = h('<div class="row"><button class="row-btn" type="button">GPS’i durdur</button></div>');
     stop.querySelector('button').onclick = () => { stopGps(); closeSheet(); };
     g.append(clear, stop);
@@ -346,8 +347,12 @@ document.getElementById('layersBtn').onclick = () => (currentSheet === 'layers' 
 /* ---------- GPS, tekne işareti, iz ---------- */
 let fix = null;
 let follow = false;
-let trackCoords = JSON.parse(localStorage.getItem('hydron.track') || '[]');
-let trackLenNm = trackCoords.reduce((sum, c, i) => (i ? sum + distanceNm(trackCoords[i - 1], c) : 0), 0);
+// İz: her GPS oturumu ayrı bir parça. Simülasyon izi yalnızca bellekte tutulur, kaydedilmez.
+localStorage.removeItem('hydron.track'); // eski biçim (simülasyon izleri de içeriyordu)
+let trackSegs = JSON.parse(localStorage.getItem('hydron.track2') || '[]');
+let trackCoords = null; // aktif parça
+const segLen = (seg) => seg.reduce((sum, c, i) => (i ? sum + distanceNm(seg[i - 1], c) : 0), 0);
+let trackLenNm = trackSegs.reduce((s2, seg) => s2 + segLen(seg), 0);
 let trackSaveT = 0;
 let wakeLock = null;
 
@@ -356,10 +361,24 @@ const locateBtn = $('locateBtn');
 const instruments = $('instruments');
 
 function trackGeoJSON() {
-  return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: trackCoords.length > 1 ? trackCoords : [] } };
+  return { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: trackSegs.filter((x) => x.length > 1) } };
 }
 function refreshTrack() { map.getSource('track')?.setData(trackGeoJSON()); }
-function saveTrack() { localStorage.setItem('hydron.track', JSON.stringify(trackCoords.slice(-20000))); }
+function saveTrack() {
+  // Simülasyon parçaları kaydedilmez
+  const real = trackSegs.filter((x) => !x.sim);
+  localStorage.setItem('hydron.track2', JSON.stringify(real.slice(-50).map((x) => x.slice(-20000))));
+}
+function newTrackSegment() {
+  trackCoords = [];
+  if (settings.sim) trackCoords.sim = true;
+  trackSegs.push(trackCoords);
+}
+function dropSimTrack() {
+  const before = trackSegs.length;
+  trackSegs = trackSegs.filter((x) => !x.sim);
+  if (trackSegs.length !== before) { trackLenNm = trackSegs.reduce((s2, seg) => s2 + segLen(seg), 0); refreshTrack(); updateInstruments(); }
+}
 
 let toastT;
 function toast(msg, ms = 2600) {
@@ -407,10 +426,11 @@ function onFix(f) {
 
   // İz: 10 m'den fazla hareket ve makul doğruluk varsa nokta ekle
   if (settings.track && f.accuracy < 60) {
+    if (!trackCoords) newTrackSegment();
     const last = trackCoords[trackCoords.length - 1];
     const d = last ? distanceNm(last, f.lngLat) : Infinity;
     if (!last || d * 1852 > 10) {
-      if (last && d < 5) trackLenNm += d; // 5 nm üstü sıçrama = yeni oturum, mesafeye ekleme
+      if (last && d < 5) trackLenNm += d; // 5 nm üstü sıçrama: mesafeye ekleme
       trackCoords.push([+f.lngLat[0].toFixed(6), +f.lngLat[1].toFixed(6)]);
       refreshTrack();
       if (Date.now() - trackSaveT > 10000) { saveTrack(); trackSaveT = Date.now(); }
@@ -433,6 +453,8 @@ async function startGps() {
   locateBtn.classList.add('waiting');
   instruments.hidden = false;
   statusText.textContent = 'Konum aranıyor…';
+  dropSimTrack();
+  trackCoords = null; // ilk konumda yeni iz parçası başlar
   if (settings.sim) gps.startSim(fix?.lngLat || [map.getCenter().lng, map.getCenter().lat]);
   else gps.start();
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
@@ -440,6 +462,8 @@ async function startGps() {
 function stopGps() {
   gps.stop();
   saveTrack();
+  trackCoords = null;
+  dropSimTrack();
   fix = null;
   boat.remove();
   map.getSource('accuracy')?.setData(EMPTY);
