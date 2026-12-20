@@ -336,6 +336,11 @@ const SHEETS = {
     accRow.querySelector('.muted').textContent = account.user ? (account.profile?.boat_name || '') : t('Kayıt ol veya giriş yap · konum paylaşımı');
     accRow.onclick = () => openSheet('account');
     accList.append(accRow);
+    if (account.user) {
+      const outRow = h(`<div class="row"><button class="row-btn danger" type="button">${t('Çıkış yap')}</button></div>`);
+      outRow.querySelector('button').onclick = async () => { await account.signOut(); closeSheet(); toast(t('Çıkış yapıldı')); };
+      accList.append(outRow);
+    }
     root.append(accList);
     root.append(h(`<div class="list-title">${t('Dil')}</div>`));
     root.append(segmented([['en', 'English'], ['tr', 'Türkçe']], LANG, (v) => { settings.lang = v; save(); setTimeout(() => location.reload(), 250); }));

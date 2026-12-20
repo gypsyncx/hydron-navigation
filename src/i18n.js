@@ -217,6 +217,7 @@ const EN = {
   'E-posta adresin henüz onaylanmadı': 'Your email is not confirmed yet',
   'Sunucuya ulaşılamadı, internet bağlantını kontrol et': 'Could not reach the server, check your internet connection',
   'Devam etmek için giriş yap ya da ücretsiz hesap oluştur.': 'Sign in or create a free account to continue.',
+  'Çıkış yapıldı': 'Signed out',
   'AIS gemileri': 'AIS ships',
   'Teknedeki AIS alıcısından (Signal K)': 'From the boat’s AIS receiver (Signal K)',
   'Önce Signal K adresini gir': 'Enter the Signal K address first',
