@@ -819,7 +819,9 @@ async function runAuto(start, end) {
   auto.ctrl = new AbortController();
   try {
     const { autoRoute } = await import('./autoroute.js'); // yalnızca gerektiğinde yüklenir
-    const r = await autoRoute(start, end, minDepth(), auto.ctrl.signal, waterFeatures);
+    const r = await autoRoute(start, end, minDepth(), auto.ctrl.signal, waterFeatures, (i, n) => {
+      statusText.textContent = n ? t('Uzun rota · parça {i}/{n} hesaplanıyor…', { i, n }) : t('Uzun rota · deniz koridoru aranıyor…');
+    });
     planner.points = r.points;
     planner.name = '';
     auto.mode = null;
@@ -837,6 +839,7 @@ async function runAuto(start, end) {
     console.warn(err);
   } finally {
     map.getCanvas().style.cursor = '';
+    if (!fix) statusText.textContent = t('Harita hazır');
     auto.ctrl = null;
     renderRouteBar();
   }

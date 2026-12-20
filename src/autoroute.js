@@ -12,10 +12,10 @@ const NATIVE = 1 / 960;      // EMODnet çözünürlüğü (derece)
 const MAX_CELLS = 700;       // bir kenarda en fazla hücre (performans)
 const BUFFER = 2;            // engellere en az kaç hücre mesafe tercih edilsin
 
-export async function fetchDepthGrid(bbox, signal) {
+export async function fetchDepthGrid(bbox, signal, maxCells = MAX_CELLS) {
   const [w, s, e, n] = bbox;
   const cells = Math.max(e - w, n - s) / NATIVE;
-  const scale = cells > MAX_CELLS ? MAX_CELLS / cells : 1;
+  const scale = cells > maxCells ? maxCells / cells : 1;
   const url = `${WCS}?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&CoverageId=emodnet__mean` +
     `&SUBSET=Lat(${s.toFixed(6)},${n.toFixed(6)})&SUBSET=Long(${w.toFixed(6)},${e.toFixed(6)})` +
     `&FORMAT=image%2Ftiff${scale < 1 ? `&SCALEFACTOR=${scale.toFixed(4)}` : ''}`;
@@ -76,7 +76,7 @@ class Heap {
  * grid: fetchDepthGrid sonucu; minDepth: geçilebilir en az derinlik (m, pozitif)
  * start/end: [lng, lat]. Dönüş: { points, minDepthOnRoute } ya da hata fırlatır.
  */
-export function findRoute(grid, start, end, minDepth, water = null) {
+export function findRoute(grid, start, end, minDepth, water = null, lenient = false) {
   const { data, width: W, height: H, west, north, east, south } = grid;
   const dx = (east - west) / W, dy = (north - south) / H;
   const N = W * H;
@@ -92,6 +92,7 @@ export function findRoute(grid, start, end, minDepth, water = null) {
     const mask = rasterizeWater(water, grid);
     const depthOk = free.slice();
     for (let i = 0; i < N; i++) {
+      if (lenient) { if (mask[i] || !Number.isNaN(data[i]) && data[i] < 0) free[i] = 1; continue; } // kaba geçiş: veride ya da haritada su olan her hücre koridor
       if (mask[i] === 0) { free[i] = 0; continue; }           // kıyı çizgisine göre kara
       if (depthOk[i] || mask[i] !== 2) continue;
       // Dar boğazlar (ör. İstanbul Boğazı): ~115 m'lik derinlik hücresi kıyıyla ortalanıp
@@ -291,17 +292,108 @@ function rasterizeWater(features, grid) {
 }
 
 /** Başlangıç ve varış için uygun bir arama alanı (bbox) */
-export function searchBox(a, b) {
+export { fetchMosaic };
+export function searchBox(a, b, maxPad = Infinity) {
   const w = Math.min(a[0], b[0]), e = Math.max(a[0], b[0]);
   const s = Math.min(a[1], b[1]), n = Math.max(a[1], b[1]);
-  const pad = Math.max(0.04, Math.max(e - w, n - s) * 0.35);
+  const pad = Math.min(maxPad, Math.max(0.04, Math.max(e - w, n - s) * 0.35));
   return [w - pad, s - pad, e + pad, n + pad];
 }
 
-export async function autoRoute(start, end, minDepth, signal, getWater = null) {
+const FINE_SPAN = 1.5;      // derece: bundan kısa rotalar tek seferde tam çözünürlükte
+const LEG_NM = 60;         // uzun rotada her ince parçanın yaklaşık boyu
+
+export async function autoRoute(start, end, minDepth, signal, getWater = null, onProgress = null) {
   const span = Math.max(Math.abs(start[0] - end[0]), Math.abs(start[1] - end[1]));
-  if (span > 4) throw new Error('Otomatik rota şimdilik en fazla ~200 nm mesafe için çalışıyor');
+  if (span <= FINE_SPAN) return fineRoute(start, end, minDepth, signal, getWater);
+
+  // 1) Kaba geçiş: tüm alan düşük çözünürlükte, yalnızca deniz koridorunu bulmak için
+  onProgress?.(0, 0);
+  // Rota uç noktaların çok dışına dolanabilir (ör. İstanbul → Antalya, Çanakkale üzerinden):
+  // bulunamazsa arama alanı büyütülerek yeniden denenir
+  let coarse = null, lastErr = null;
+  const base = Math.max(1.5, span * 0.5);
+  for (const pad of [base, base * 2, base * 3.5]) {
+    const box = [Math.min(start[0], end[0]) - pad, Math.min(start[1], end[1]) - pad, Math.max(start[0], end[0]) + pad, Math.max(start[1], end[1]) + pad];
+    const cells = Math.min(2000, Math.ceil(Math.max(box[2] - box[0], box[3] - box[1]) / 0.006)); // ~600 m hücre: dar boğazlar kapanmasın
+    const [grid, water] = await Promise.all([fetchMosaic(box, signal, cells), getWater ? getWater(box) : null]);
+    try { coarse = findRoute(grid, start, end, Math.min(minDepth, 1), water, true); break; } catch (err) { lastErr = err; }
+  }
+  if (!coarse) throw lastErr;
+
+  // 2) Koridoru ~60 nm'lik parçalara böl ve her parçayı tam çözünürlükte yeniden çöz
+  const split = splitPath(coarse.points, LEG_NM);
+  split[0] = start; split[split.length - 1] = end;
+  const pts = [start];
+  let minOn = Infinity, startMoved = false, endMoved = false;
+  for (let i = 0; i < split.length - 1; i++) {
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    onProgress?.(i + 1, split.length - 1);
+    const r = await fineRoute(pts[pts.length - 1], split[i + 1], minDepth, signal, getWater);
+    if (i === 0) startMoved = r.startMoved;
+    if (i === split.length - 2) endMoved = r.endMoved;
+    if (r.minDepth < minOn) minOn = r.minDepth;
+    pts.push(...r.points.slice(1));
+  }
+  return { points: pts, minDepth: minOn, startMoved, endMoved };
+}
+
+/** Geniş alan: sunucu büyük istekleri reddettiği için ≤4°'lik karolar halinde indirip birleştir */
+async function fetchMosaic(box, signal, maxCells) {
+  const [w, so, e, n] = box;
+  const TILE = 4;
+  if (Math.max(e - w, n - so) <= TILE) return fetchDepthGrid(box, signal, maxCells);
+  const cell = Math.max(e - w, n - so) / maxCells;
+  const W = Math.ceil((e - w) / cell), H = Math.ceil((n - so) / cell);
+  const data = new Float32Array(W * H).fill(NaN);
+  const jobs = [];
+  for (let ty = so; ty < n; ty += TILE) for (let tx = w; tx < e; tx += TILE) {
+    const tb = [tx, ty, Math.min(e, tx + TILE), Math.min(n, ty + TILE)];
+    jobs.push(fetchDepthGrid(tb, signal, Math.ceil(Math.max(tb[2] - tb[0], tb[3] - tb[1]) / cell)).then((g) => {
+      const gx0 = Math.max(0, Math.floor((g.west - w) / cell)), gx1 = Math.min(W, Math.ceil((g.east - w) / cell));
+      const gy0 = Math.max(0, Math.floor((n - g.north) / cell)), gy1 = Math.min(H, Math.ceil((n - g.south) / cell));
+      for (let y = gy0; y < gy1; y++) {
+        const lat = n - (y + 0.5) * cell;
+        const sy = Math.floor(((g.north - lat) / (g.north - g.south)) * g.height);
+        if (sy < 0 || sy >= g.height) continue;
+        for (let x = gx0; x < gx1; x++) {
+          const lng = w + (x + 0.5) * cell;
+          const sx = Math.floor(((lng - g.west) / (g.east - g.west)) * g.width);
+          if (sx < 0 || sx >= g.width) continue;
+          const v = g.data[sy * g.width + sx];
+          if (!Number.isNaN(v)) data[y * W + x] = v;
+        }
+      }
+    }).catch((err) => { if (err.name === 'AbortError') throw err; })); // kapsam dışı karo (ör. kara) boş kalır
+  }
+  await Promise.all(jobs);
+  return { data, width: W, height: H, west: w, south: n - H * cell, east: w + W * cell, north: n };
+}
+
+async function fineRoute(start, end, minDepth, signal, getWater) {
   const box = searchBox(start, end);
   const [grid, water] = await Promise.all([fetchDepthGrid(box, signal), getWater ? getWater(box) : null]);
   return findRoute(grid, start, end, minDepth, water);
+}
+
+/** Çoklu çizgiyi yaklaşık eşit uzunlukta parçalara böl; bölme noktalarını döndür */
+function splitPath(points, legNm) {
+  const nm = (a, b) => Math.hypot((b[0] - a[0]) * Math.cos(((a[1] + b[1]) * Math.PI) / 360), b[1] - a[1]) * 60;
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += nm(points[i - 1], points[i]);
+  const n = Math.max(1, Math.round(total / legNm));
+  const step = total / n;
+  const out = [points[0]];
+  let acc = 0, next = step;
+  for (let i = 1; i < points.length && out.length < n; i++) {
+    const a = points[i - 1], b = points[i], d = nm(a, b);
+    while (acc + d >= next && out.length < n) {
+      const f = (next - acc) / d;
+      out.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+      next += step;
+    }
+    acc += d;
+  }
+  out.push(points[points.length - 1]);
+  return out;
 }
