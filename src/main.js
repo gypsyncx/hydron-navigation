@@ -35,7 +35,8 @@ const DEFAULTS = {
   wxMode: 'off',          // haritada rüzgâr/dalga/akıntı okları
   fuel: true,             // marina yakıt istasyonları
   harbours: true,         // marinalar ve balıkçı barınakları
-  ais: 'off',             // AIS gemileri: off | demo
+  ais: 'off',             // AIS gemileri: off | signalk (teknedeki alıcı)
+  aisUrl: '',             // Signal K adresi, ör. wss://192.168.1.10:3443
   draft: 2.0,             // tekne su çekimi (m)
   safety: 1.0,            // salma altı güvenlik payı (m)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
@@ -297,9 +298,22 @@ const SHEETS = {
     list.append(switchRow(ICONS.fuel, '#34c759', `${t('Yakıt istasyonları')}<div class="muted">${t('Marina yakıtı · D dizel, {p} benzin', { p: LANG === 'tr' ? 'B' : 'P' })}</div>`, settings.fuel, (on) => {
       fuelLayer.setEnabled(on); save();
     }));
-    list.append(switchRow(ICONS.ship, '#0a84ff', `${t('AIS gemileri (demo)')}<div class="muted">${t('Örnek gemilerle deneme; gerçek veri kaynağı sonra eklenecek')}</div>`, settings.ais === 'demo', (on) => {
-      aisLayer.setMode(on ? 'demo' : 'off'); save();
+    list.append(switchRow(ICONS.ship, '#0a84ff', `${t('AIS gemileri')}<div class="muted">${t('Teknedeki AIS alıcısından (Signal K)')}</div>`, settings.ais === 'signalk', (on) => {
+      if (on && !settings.aisUrl) { toast(t('Önce Signal K adresini gir')); settings.ais = 'signalk'; save(); openSheet('layers'); return; }
+      aisLayer.setMode(on ? 'signalk' : 'off'); save(); openSheet('layers');
     }));
+    if (settings.ais === 'signalk') {
+      const row = h(`<div class="acc-field"><span>${t('Signal K adresi')}</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="wss://192.168.1.10:3443"></div>`);
+      const inp = row.querySelector('input');
+      inp.value = settings.aisUrl || '';
+      inp.onchange = () => { settings.aisUrl = inp.value.trim(); save(); aisLayer.setMode(settings.aisUrl ? 'signalk' : 'off'); if (!settings.aisUrl) settings.ais = 'signalk'; };
+      const st = h(`<div class="muted ais-status"></div>`);
+      const label = { connecting: t('Bağlanıyor…'), open: t('Bağlı · {n} gemi', { n: aisLayer.targets.size }), error: t('Bağlanamadı'), closed: t('Bağlantı koptu, yeniden deneniyor') };
+      st.textContent = settings.aisUrl ? (label[aisLayer.status] || '') : t('Adres girilmedi');
+      row.append(st);
+      list.append(row);
+      list.append(h(`<div class="acc-field muted" style="font-weight:500">${t('Teknedeki AIS alıcısı bir Signal K sunucusuna (ör. Raspberry Pi) bağlı olmalı. Uygulama güvenli bağlantı (wss://) ister; Signal K’da SSL’i aç.')}</div>`));
+    }
     root.append(depthLegend());
     const soon = h('<div class="list"></div>');
     soon.append(soonRow(ICONS.wave, '#5ac8fa', t('Dalga'), t('Yükseklik, yön, periyot')));
@@ -974,6 +988,13 @@ aisLayer.onDanger = (n) => {
   aisWarned = n;
 };
 if (map.isStyleLoaded()) aisLayer.addLayers(BASES[settings.base].dark);
+aisLayer.onStatus = (st) => {
+  const el = document.querySelector('.ais-status');
+  if (!el) return;
+  const label = { connecting: t('Bağlanıyor…'), open: t('Bağlı · {n} gemi', { n: aisLayer.targets.size }), error: t('Bağlanamadı'), closed: t('Bağlantı koptu, yeniden deneniyor') };
+  el.textContent = label[st] || '';
+};
+if (settings.ais === 'demo') { settings.ais = 'off'; save(); }
 aisLayer.start();
 
 function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

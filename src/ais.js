@@ -5,7 +5,7 @@ import { distanceNm, bearing, destination } from './geo.js';
 /**
  * AIS hedefleri: gemi ikonları, bilgi kartı ve yaklaşma (CPA/TCPA) uyarısı.
  * Veri kaynağından bağımsızdır: kaynak `update(target)` çağırır.
- * Kaynaklar: şimdilik demo (simülasyon); gerçek kaynak (tekne alıcısı, AISHub, API) sonra eklenir.
+ * Kaynak: teknedeki AIS alıcısı, Signal K sunucusu üzerinden (varsayılan kapalı).
  */
 const STALE_MS = 10 * 60000;        // 10 dk güncellenmeyen hedef silinir
 const CPA_WARN_NM = 0.5;            // bu mesafeden yakın geçecekse uyar
@@ -51,7 +51,7 @@ export class AisLayer {
     map.on('mouseleave', 'ais', () => { map.getCanvas().style.cursor = ''; });
   }
 
-  get mode() { return this.settings.ais || 'off'; }
+  get mode() { return this.settings.ais === 'signalk' ? 'signalk' : 'off'; }
 
   addLayers(dark) {
     const map = this.map;
@@ -86,7 +86,7 @@ export class AisLayer {
     this.source = null;
     this.targets.clear();
     for (const id of ['ais', 'ais-warn', 'ais-vector']) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', mode !== 'off' ? 'visible' : 'none');
-    if (mode === 'demo') this.source = new DemoSource(this, this.getOwn()?.lngLat || [this.map.getCenter().lng, this.map.getCenter().lat]);
+    if (mode === 'signalk' && this.settings.aisUrl) this.source = new SignalKSource(this, this.settings.aisUrl, (st) => { this.status = st; this.onStatus?.(st); });
     this._refresh();
   }
 
@@ -158,7 +158,7 @@ export class AisLayer {
       row('CPA / TCPA', a.tcpa == null ? t('Uzaklaşıyor') : `${a.cpa.toFixed(2)} nm · ${Math.round(a.tcpa)} ${t('dk')}`, a.danger);
     }
     const note = document.createElement('div'); note.className = 'fp-note';
-    note.textContent = this.mode === 'demo' ? t('Demo verisi: gerçek gemi değil') : t('Son güncelleme {s} sn önce', { s: Math.round((Date.now() - tg.time) / 1000) });
+    note.textContent = t('Son güncelleme {s} sn önce', { s: Math.round((Date.now() - tg.time) / 1000) });
     el.append(note);
     if (refresh && this.pop) { this.pop.setLngLat(tg.lngLat).setDOMContent(el); return; }
     this.pop?.remove();
@@ -167,33 +167,69 @@ export class AisLayer {
   }
 }
 
-/** Demo kaynağı: çevrede hareket eden örnek gemiler (biri bize doğru gelir) */
-class DemoSource {
-  constructor(layer, center) {
+/**
+ * Teknedeki AIS: Signal K sunucusunun WebSocket akışı (ör. Raspberry Pi + AIS alıcı).
+ * Uygulama https üzerinden açıldığı için tarayıcı yalnızca wss:// bağlantıya izin verir.
+ */
+const RAD = 180 / Math.PI;
+class SignalKSource {
+  constructor(layer, url, onStatus) {
     this.layer = layer;
-    const names = ['MARMARA STAR', 'AEGEAN TRADER', 'BOSPHORUS LADY', 'KAPTAN ALİ', 'ISTANBUL FERRY', 'SEA BREEZE', 'BLUE HORIZON', 'NORD TANKER', 'YALOVA EXPRESS', 'DENİZ YILDIZI', 'GALATA', 'TUZLA TUG'];
-    const types = [70, 70, 60, 30, 60, 36, 37, 80, 60, 30, 70, 52];
-    this.ships = names.map((name, i) => {
-      const p = destination(center, (i * 360) / names.length + 13, 0.8 + (i % 4) * 0.9);
-      const sog = types[i] === 36 || types[i] === 37 ? 5 : types[i] === 30 ? (i % 2 ? 0 : 7) : 9 + (i % 3) * 3;
-      return { mmsi: 271000100 + i, name, type: types[i], lngLat: p, sog, cog: (i * 47) % 360, destination: i % 3 === 0 ? 'ISTANBUL' : '' };
-    });
-    // Çarpışma rotasındaki gemi: 2 nm kuzeyden bize doğru
-    const s = this.ships[1];
-    s.lngLat = destination(center, 0, 2); s.cog = 180; s.sog = 10;
-    this.last = Date.now();
-    this.iv = setInterval(() => this.step(), 1000);
-    this.step();
+    this.url = url;
+    this.onStatus = onStatus || (() => {});
+    this.stopped = false;
+    this.retry = 0;
+    this.connect();
   }
-  step() {
-    const now = Date.now(), dtH = (now - this.last) / 3600000;
-    this.last = now;
-    for (const s of this.ships) {
-      if (s.sog > 0) s.lngLat = destination(s.lngLat, s.cog, s.sog * dtH);
-      this.layer.update({ ...s, heading: s.cog });
-    }
+  connect() {
+    if (this.stopped) return;
+    let u = this.url.trim().replace(/\/+$/, '');
+    if (!/^wss?:\/\//i.test(u)) u = 'wss://' + u;
+    if (!/\/signalk\//.test(u)) u += '/signalk/v1/stream';
+    u += (u.includes('?') ? '&' : '?') + 'subscribe=none';
+    this.onStatus('connecting');
+    let ws;
+    try { ws = new WebSocket(u); } catch { this.onStatus('error'); return this._again(); }
+    this.ws = ws;
+    ws.onopen = () => {
+      this.retry = 0;
+      this.onStatus('open');
+      const paths = ['navigation.position', 'navigation.courseOverGroundTrue', 'navigation.speedOverGround', 'navigation.headingTrue', 'name', '', 'design.aisShipType', 'navigation.destination.commonName'];
+      ws.send(JSON.stringify({ context: 'vessels.*', subscribe: paths.map((path) => ({ path, period: 2000, policy: 'instant' })) }));
+    };
+    ws.onmessage = (ev) => {
+      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.self) { this.self = msg.self; return; }
+      if (!msg.updates || !msg.context) return;
+      if (msg.context === 'vessels.self' || msg.context === this.self) return; // kendi teknemiz
+      const mm = /mmsi:(\d+)/.exec(msg.context);
+      if (!mm) return;
+      const tg = { mmsi: Number(mm[1]) };
+      for (const u of msg.updates) for (const v of u.values || []) {
+        const val = v.value;
+        switch (v.path) {
+          case 'navigation.position': if (val && val.longitude != null) tg.lngLat = [val.longitude, val.latitude]; break;
+          case 'navigation.courseOverGroundTrue': if (val != null) tg.cog = (val * RAD + 360) % 360; break;
+          case 'navigation.speedOverGround': if (val != null) tg.sog = val * 1.943844; break;
+          case 'navigation.headingTrue': if (val != null) tg.heading = (val * RAD + 360) % 360; break;
+          case 'name': if (val) tg.name = String(val); break;
+          case '': if (val?.name) tg.name = String(val.name); break;
+          case 'design.aisShipType': if (val?.id != null) tg.type = val.id; break;
+          case 'navigation.destination.commonName': if (val) tg.destination = String(val); break;
+        }
+      }
+      const known = this.layer.targets.get(tg.mmsi);
+      if (tg.lngLat || known) this.layer.update(tg);
+    };
+    ws.onerror = () => this.onStatus('error');
+    ws.onclose = () => { if (!this.stopped) { this.onStatus('closed'); this._again(); } };
   }
-  stop() { clearInterval(this.iv); }
+  _again() {
+    if (this.stopped) return;
+    const wait = Math.min(30000, 2000 * 2 ** this.retry++);
+    this.timer = setTimeout(() => this.connect(), wait);
+  }
+  stop() { this.stopped = true; clearTimeout(this.timer); try { this.ws?.close(); } catch {} }
 }
 
 /** Gemi simgesi: hareket ediyorsa sivri gövde, duruyorsa daire */
