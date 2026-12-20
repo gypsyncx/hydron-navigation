@@ -11,6 +11,7 @@ import { DepthLayer } from './depth.js';
 import * as AR from './autoroute.js';
 import { FlowLayer } from './wxlayer.js';
 import { FuelLayer } from './fuel.js';
+import { AisLayer } from './ais.js';
 import { fetchConditions, hourIndex, compass, level, LEVEL_COLORS } from './weather.js';
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -33,6 +34,7 @@ const DEFAULTS = {
   wxMode: 'off',          // haritada rüzgâr/dalga/akıntı okları
   fuel: true,             // marina yakıt istasyonları
   harbours: true,         // marinalar ve balıkçı barınakları
+  ais: 'off',             // AIS gemileri: off | demo
   draft: 2.0,             // tekne su çekimi (m)
   safety: 1.0,            // salma altı güvenlik payı (m)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
@@ -107,6 +109,7 @@ map.on('style.load', () => {
   addSeamarks();
   flowLayer?.addLayers(BASES[settings.base].dark);
   fuelLayer?.addLayers(BASES[settings.base].dark);
+  aisLayer?.addLayers(BASES[settings.base].dark);
   planner?.addLayers(BASES[settings.base].dark);
   addNavLayers();
   // Denizi biraz daha "deniz mavisi" yap (açık stillerde)
@@ -250,6 +253,7 @@ const ICONS = {
   wind: '<svg viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 10-3-3M3 16h15a3 3 0 11-3 3M3 12h8"/></svg>',
   track: '<svg viewBox="0 0 24 24"><path d="M4 20c4-1 3-6 7-7s4-6 9-9" stroke-dasharray="2 3"/></svg>',
   sim: '<svg viewBox="0 0 24 24"><path d="M3 17l2-6h14l2 6z"/><path d="M12 11V4l5 5"/><path d="M2 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0"/></svg>',
+  ship: '<svg viewBox="0 0 24 24"><path d="M12 3l5 15-5-3-5 3z"/></svg>',
   harbour: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M7 11h10M4 14a8 8 0 0016 0"/></svg>',
   fuel: '<svg viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h12M6 8h6M14 10h2a2 2 0 012 2v4a1.5 1.5 0 003 0V9l-3-3"/></svg>',
   route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a3 3 0 000-6h-2a3 3 0 010-6h5"/></svg>',
@@ -290,6 +294,9 @@ const SHEETS = {
     }));
     list.append(switchRow(ICONS.fuel, '#34c759', `${t('Yakıt istasyonları')}<div class="muted">${t('Marina yakıtı · D dizel, {p} benzin', { p: LANG === 'tr' ? 'B' : 'P' })}</div>`, settings.fuel, (on) => {
       fuelLayer.setEnabled(on); save();
+    }));
+    list.append(switchRow(ICONS.ship, '#0a84ff', `${t('AIS gemileri (demo)')}<div class="muted">${t('Örnek gemilerle deneme; gerçek veri kaynağı sonra eklenecek')}</div>`, settings.ais === 'demo', (on) => {
+      aisLayer.setMode(on ? 'demo' : 'off'); save();
     }));
     root.append(depthLegend());
     const soon = h('<div class="list"></div>');
@@ -936,6 +943,16 @@ const fuelLayer = new FuelLayer({
   onRouteTo: (dest) => runAuto(fix ? fix.lngLat : [map.getCenter().lng, map.getCenter().lat], dest),
 });
 if (map.isStyleLoaded()) fuelLayer.addLayers(BASES[settings.base].dark);
+
+/* ---------- AIS gemileri ---------- */
+const aisLayer = new AisLayer({ map, settings, getOwn: () => (fix ? { lngLat: fix.lngLat, sog: fix.sog, cog: fix.cog } : null) });
+let aisWarned = 0;
+aisLayer.onDanger = (n) => {
+  if (n > aisWarned) { toast(t('Dikkat: {n} gemi yakın geçecek (CPA < 0,5 nm)', { n })); navigator.vibrate?.(300); }
+  aisWarned = n;
+};
+if (map.isStyleLoaded()) aisLayer.addLayers(BASES[settings.base].dark);
+aisLayer.start();
 
 function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 renderRouteBar();
