@@ -12,6 +12,7 @@ import * as AR from './autoroute.js';
 import { FlowLayer } from './wxlayer.js';
 import { FuelLayer } from './fuel.js';
 import { AisLayer } from './ais.js';
+import { Account, renderAccountSheet } from './account.js';
 import { fetchConditions, hourIndex, compass, level, LEVEL_COLORS } from './weather.js';
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -110,6 +111,7 @@ map.on('style.load', () => {
   flowLayer?.addLayers(BASES[settings.base].dark);
   fuelLayer?.addLayers(BASES[settings.base].dark);
   aisLayer?.addLayers(BASES[settings.base].dark);
+  account?.addLayers(BASES[settings.base].dark);
   planner?.addLayers(BASES[settings.base].dark);
   addNavLayers();
   // Denizi biraz daha "deniz mavisi" yap (açık stillerde)
@@ -308,8 +310,19 @@ const SHEETS = {
 
   data(root) { renderDataSheet(root); },
 
+  account(root) {
+    renderAccountSheet(root, account, { h, toast, switchRow, rerender: () => openSheet('account') });
+  },
+
   settings(root) {
     root.append(h(`<h2>${t('Ayarlar')}</h2>`));
+    const accList = h('<div class="list"></div>');
+    const accRow = h(`<button type="button" class="row acc-row"><span class="row-icon" style="background:#0b2545"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg></span><span class="grow"><span class="acc-title"></span><div class="muted"></div></span><span class="chev">›</span></button>`);
+    accRow.querySelector('.acc-title').textContent = account.user ? (account.profile?.full_name || account.user.email) : t('Hesap');
+    accRow.querySelector('.muted').textContent = account.user ? (account.profile?.boat_name || '') : t('Kayıt ol veya giriş yap · konum paylaşımı');
+    accRow.onclick = () => openSheet('account');
+    accList.append(accRow);
+    root.append(accList);
     root.append(h(`<div class="list-title">${t('Dil')}</div>`));
     root.append(segmented([['en', 'English'], ['tr', 'Türkçe']], LANG, (v) => { settings.lang = v; save(); setTimeout(() => location.reload(), 250); }));
     root.append(h(`<div class="list-title">${t('Görünüm')}</div>`));
@@ -428,6 +441,7 @@ function updateInstruments() {
 function onFix(f) {
   const first = !fix;
   fix = f;
+  account?.publish();
   locateBtn.classList.remove('waiting');
   statusText.textContent = settings.sim ? t('Simülasyon · sanal tekne') : t('GPS aktif · ±{a} m', { a: Math.round(f.accuracy) });
 
@@ -943,6 +957,14 @@ const fuelLayer = new FuelLayer({
   onRouteTo: (dest) => runAuto(fix ? fix.lngLat : [map.getCenter().lng, map.getCenter().lat], dest),
 });
 if (map.isStyleLoaded()) fuelLayer.addLayers(BASES[settings.base].dark);
+
+/* ---------- Üyelik ve grup içi konum paylaşımı ---------- */
+const account = new Account({
+  map,
+  getOwn: () => (fix ? { lngLat: fix.lngLat, sog: fix.sog, cog: fix.cog } : null),
+  onChange: () => { if (currentSheet === 'account' || currentSheet === 'settings') openSheet(currentSheet); },
+});
+if (map.isStyleLoaded()) account.addLayers(BASES[settings.base].dark);
 
 /* ---------- AIS gemileri ---------- */
 const aisLayer = new AisLayer({ map, settings, getOwn: () => (fix ? { lngLat: fix.lngLat, sog: fix.sog, cog: fix.cog } : null) });
