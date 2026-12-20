@@ -93,7 +93,11 @@ export class FuelLayer {
       },
       paint: { 'text-color': dark ? '#ffffff' : '#0b2545', 'text-halo-color': dark ? '#0b2545' : '#ffffff', 'text-halo-width': 1.5 },
     });
-    if (this.enabled || this.harboursOn) this.schedule(0);
+    // Önce taban harita görünsün; ek veriler ilk 'idle' sonrasında
+    const go = () => { if (this.enabled || this.harboursOn) this.schedule(0); };
+    // GPS takibinde harita hiç 'idle' olmayabilir: en geç 2,5 sn sonra başla
+    if (map._hydronIdle) go();
+    else { let done = false; const fire = () => { if (done) return; done = true; map._hydronIdle = true; go(); }; map.once('idle', fire); setTimeout(fire, 2500); }
   }
 
   setHarbours(on) {

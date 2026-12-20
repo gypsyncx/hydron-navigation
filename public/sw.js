@@ -1,6 +1,6 @@
 // Basit çevrimdışı önbellek: uygulama kabuğu + ziyaret edilen harita karoları
-const SHELL = 'hydron-shell-v1';
-const TILES = 'hydron-tiles-v1';
+const SHELL = 'hydron-shell-v2';
+const TILES = 'hydron-tiles-v2';
 const MAX_TILES = 3000;
 const BASE = new URL(self.registration.scope).pathname; // ör. /hydron-navigation/
 
@@ -17,8 +17,11 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+// Yalnızca gerçek karolar ve yazı tipleri önbellekten verilir. Stil ve TileJSON her zaman
+// ağdan alınır: OpenFreeMap karo sürümünü düzenli değiştirir, eski stil boş harita gösterir.
 const isTile = (url) =>
-  /tiles\.openseamap\.org|tiles\.openfreemap\.org/.test(url.hostname);
+  /tiles\.openseamap\.org|tiles\.openfreemap\.org/.test(url.hostname) && /\.(pbf|png|jpg|webp|mvt)$/.test(url.pathname);
+let puts = 0;
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
@@ -34,7 +37,8 @@ self.addEventListener('fetch', (e) => {
           const res = await fetch(e.request);
           if (res.ok) {
             cache.put(e.request, res.clone());
-            cache.keys().then((k) => { if (k.length > MAX_TILES) cache.delete(k[0]); });
+            // Önbellek sınırını seyrek kontrol et (her karoda keys() Safari'de çok yavaş)
+            if (++puts % 200 === 0) cache.keys().then((k) => { for (const r of k.slice(0, Math.max(0, k.length - MAX_TILES))) cache.delete(r); });
           }
           return res;
         } catch (err) {

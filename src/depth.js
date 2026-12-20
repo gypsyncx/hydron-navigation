@@ -25,11 +25,19 @@ export class DepthLayer {
     this.image = null; // { url, coordinates }
     this.contours = EMPTY;
     map.on('moveend', () => this.schedule());
-    // Kıyı çizgisine göre kırp: yeni karolar gelince yeniden çiz
-    map.on('idle', () => { if (this.grid && this.enabled && this.dirtyClip) { this.dirtyClip = false; this._render(this.grid); } });
+    // Kıyı çizgisine göre kırpma: yalnızca görünüm belirgin değiştiyse ya da kıyı karoları
+    // son çizimden sonra geldiyse yeniden çiz. (GPS takibinde harita her saniye kayar;
+    // her seferinde yeniden hesaplamak telefonda haritanın kendisini kilitler.)
+    map.on('idle', () => {
+      if (!this.grid || !this.enabled || !this.dirtyClip) return;
+      if (!this._viewChanged()) { this.dirtyClip = false; return; }
+      const wait = 3000 - (Date.now() - (this.lastRender || 0));
+      if (wait > 0) { clearTimeout(this.clipTimer); this.clipTimer = setTimeout(() => map.triggerRepaint(), wait); return; }
+      this.dirtyClip = false;
+      this._render(this.grid);
+    });
     map.on('moveend', () => { this.dirtyClip = true; });
-    // Kıyı karoları çizimden sonra gelirse kırpmayı yenile
-    map.on('data', (e) => { if (e.sourceId === 'openmaptiles' && e.tile) this.dirtyClip = true; });
+    map.on('data', (e) => { if (e.sourceId === 'openmaptiles' && e.tile) { this.dirtyClip = true; this.newTiles = true; } });
   }
 
   get enabled() { return this.settings.depth !== false; }
@@ -63,7 +71,11 @@ export class DepthLayer {
       },
       paint: { 'text-color': dark ? '#bfe3f5' : '#2c5f8a', 'text-halo-color': dark ? '#0b2545' : '#ffffff', 'text-halo-width': 1.5 },
     });
-    if (this.enabled) this.schedule(0);
+    // Önce taban harita görünsün; ek veriler ilk 'idle' sonrasında
+    const go = () => { if (this.enabled) this.schedule(0); };
+    // GPS takibinde harita hiç 'idle' olmayabilir: en geç 2,5 sn sonra başla
+    if (map._hydronIdle) go();
+    else { let done = false; const fire = () => { if (done) return; done = true; map._hydronIdle = true; go(); }; map.once('idle', fire); setTimeout(fire, 2500); }
   }
 
   setEnabled(on) {
@@ -110,6 +122,16 @@ export class DepthLayer {
     }
   }
 
+  /** Son çizimden beri görünüm belirgin değişti mi (yakınlık ya da çeyrek ekran kayma) */
+  _viewChanged() {
+    if (this.newTiles) return true;
+    const v = this.lastView;
+    if (!v) return true;
+    const m = this.map, c = m.getCenter(), b = m.getBounds();
+    if (Math.abs(m.getZoom() - v.z) >= 0.5) return true;
+    return Math.abs(c.lng - v.lng) > (b.getEast() - b.getWest()) * 0.25 || Math.abs(c.lat - v.lat) > (b.getNorth() - b.getSouth()) * 0.25;
+  }
+
   _covers(g, b) {
     return g.west <= b.getWest() && g.east >= b.getEast() && g.south <= b.getSouth() && g.north >= b.getNorth();
   }
@@ -151,7 +173,11 @@ export class DepthLayer {
   _render(g) {
     const { width: W, height: H, data } = g;
     const { bands, S } = this._palette();
-    const K = Math.max(1, Math.min(8, Math.round(1400 / Math.max(W, H))));
+    this.lastRender = Date.now();
+    this.newTiles = false;
+    { const c = this.map.getCenter(); this.lastView = { lng: c.lng, lat: c.lat, z: this.map.getZoom() }; }
+    // Piksel bütçesi: telefonda tek çizim ~0,7 MP'yi geçmesin
+    const K = Math.max(1, Math.min(8, Math.round(1400 / Math.max(W, H)), Math.floor(Math.sqrt(700000 / (W * H)))));
     const cw = W * K, ch = H * K, N = cw * ch;
     const canvas = document.createElement('canvas');
     canvas.width = cw; canvas.height = ch;

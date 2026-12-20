@@ -38,7 +38,11 @@ export class FlowLayer {
       },
     });
     this.render();
-    if (this.mode !== 'off') this.schedule(0);
+    // Önce taban harita görünsün; ek veriler ilk 'idle' sonrasında
+    const go = () => { if (this.mode !== 'off') this.schedule(0); };
+    // GPS takibinde harita hiç 'idle' olmayabilir: en geç 2,5 sn sonra başla
+    if (map._hydronIdle) go();
+    else { let done = false; const fire = () => { if (done) return; done = true; map._hydronIdle = true; go(); }; map.once('idle', fire); setTimeout(fire, 2500); }
   }
 
   setMode(mode) {
