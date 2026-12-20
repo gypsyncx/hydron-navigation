@@ -833,14 +833,17 @@ let depthPopup = null;
 map.on('click', (e) => {
   if (planner.editing || auto.mode || !settings.depth) return;
   if (map.getLayer('fuel') && map.queryRenderedFeatures(e.point, { layers: ['fuel', 'harbours'] }).length) return;
-  const d = depthLayer.depthAt(e.lngLat.lng, e.lngLat.lat);
+  const r = depthLayer.depthAt(e.lngLat.lng, e.lngLat.lat);
   depthPopup?.remove();
-  if (d === null) return;
+  if (r === null) return;
+  const d = r.depth;
   const S = settings.draft + settings.safety;
   const el = h(`<div class="depth-pop"><div class="dp-val"></div><div class="dp-sub"></div></div>`);
-  el.querySelector('.dp-val').textContent = d <= 0 ? t('Kara') : `${d.toFixed(1)} m`;
-  el.querySelector('.dp-sub').textContent = d <= 0 ? t('Deniz seviyesi üstü') : d < S ? t('Güvenlik derinliğinden sığ ({s} m)', { s: S.toFixed(1) }) : t('Teknen için yeterli derinlik');
-  if (d > 0 && d < S) el.classList.add('warn');
+  el.querySelector('.dp-val').textContent = d <= 0 ? t('Kara') : `${r.estimated ? '≈ ' : ''}${d.toFixed(1)} m`;
+  el.querySelector('.dp-sub').textContent = d <= 0 ? t('Deniz seviyesi üstü')
+    : r.estimated ? t('Tahmini: kıyıya yakın ölçüm yok, dikkatli seyret')
+    : d < S ? t('Güvenlik derinliğinden sığ ({s} m)', { s: S.toFixed(1) }) : t('Teknen için yeterli derinlik');
+  if ((d > 0 && d < S) || r.estimated) el.classList.add('warn');
   depthPopup = new maplibregl.Popup({ offset: 10, closeButton: false, className: 'glass-popup' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map);
 });
 

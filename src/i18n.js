@@ -161,6 +161,8 @@ const EN = {
   'Kaynak: OpenStreetMap': 'Source: OpenStreetMap',
   'OpenStreetMap’te yakıt tipi girilmemiş; biliyorsan işaretle': 'Fuel type not recorded in OpenStreetMap; mark it if you know',
   'Buraya otomatik rota': 'Auto route here',
+  'Tahmini (kıyıya yakın)': 'Estimated (near shore)',
+  'Tahmini: kıyıya yakın ölçüm yok, dikkatli seyret': 'Estimated: no survey data near shore, navigate with care',
   'Marinalar ve barınaklar': 'Marinas & harbours',
   'Marina ve balıkçı barınakları': 'Marinas and fishing harbours',
   'Marina': 'Marina',
