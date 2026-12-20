@@ -32,6 +32,7 @@ const DEFAULTS = {
   depth: true,            // derinlik görünümü
   wxMode: 'off',          // haritada rüzgâr/dalga/akıntı okları
   fuel: true,             // marina yakıt istasyonları
+  harbours: true,         // marinalar ve balıkçı barınakları
   draft: 2.0,             // tekne su çekimi (m)
   safety: 1.0,            // salma altı güvenlik payı (m)
   view: { center: [28.98, 40.85], zoom: 8.5, bearing: 0 },
@@ -249,6 +250,7 @@ const ICONS = {
   wind: '<svg viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 10-3-3M3 16h15a3 3 0 11-3 3M3 12h8"/></svg>',
   track: '<svg viewBox="0 0 24 24"><path d="M4 20c4-1 3-6 7-7s4-6 9-9" stroke-dasharray="2 3"/></svg>',
   sim: '<svg viewBox="0 0 24 24"><path d="M3 17l2-6h14l2 6z"/><path d="M12 11V4l5 5"/><path d="M2 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0"/></svg>',
+  harbour: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M7 11h10M4 14a8 8 0 0016 0"/></svg>',
   fuel: '<svg viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h12M6 8h6M14 10h2a2 2 0 012 2v4a1.5 1.5 0 003 0V9l-3-3"/></svg>',
   route: '<svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a3 3 0 000-6h-2a3 3 0 010-6h5"/></svg>',
 };
@@ -282,6 +284,9 @@ const SHEETS = {
     root.append(h(`<div class="list-title">${t('Seyir katmanları')}</div>`), list);
     list.append(switchRow(ICONS.depth, '#0b2545', `${t('Derinlik')}<div class="muted">${t('Renkli derinlik alanları ve eğriler')}</div>`, settings.depth, (on) => {
       depthLayer.setEnabled(on); save();
+    }));
+    list.append(switchRow(ICONS.harbour, '#0fa3b1', `${t('Marinalar ve barınaklar')}<div class="muted">${t('Marina ve balıkçı barınakları')}</div>`, settings.harbours, (on) => {
+      fuelLayer.setHarbours(on); save();
     }));
     list.append(switchRow(ICONS.fuel, '#34c759', `${t('Yakıt istasyonları')}<div class="muted">${t('Marina yakıtı · D dizel, {p} benzin', { p: LANG === 'tr' ? 'B' : 'P' })}</div>`, settings.fuel, (on) => {
       fuelLayer.setEnabled(on); save();
@@ -827,7 +832,7 @@ function depthLegend() {
 let depthPopup = null;
 map.on('click', (e) => {
   if (planner.editing || auto.mode || !settings.depth) return;
-  if (map.getLayer('fuel') && map.queryRenderedFeatures(e.point, { layers: ['fuel'] }).length) return;
+  if (map.getLayer('fuel') && map.queryRenderedFeatures(e.point, { layers: ['fuel', 'harbours'] }).length) return;
   const d = depthLayer.depthAt(e.lngLat.lng, e.lngLat.lat);
   depthPopup?.remove();
   if (d === null) return;
