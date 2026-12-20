@@ -24,11 +24,23 @@ export class Account {
     this.members = new Map(); // user_id → { profile, pos }
     this.lastPublish = 0;
     if (!this.configured) return;
-    this.sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
-    this.sb.auth.onAuthStateChange((_e, session) => {
-      const changed = session?.user?.id !== this.session?.user?.id;
-      this.session = session;
-      if (changed) this._load();
+    // "Beni hatırla": oturum localStorage'da kalır (otomatik giriş); kapalıysa sekme/uygulama kapanınca silinir.
+    // Parolanın kendisi hiçbir yerde saklanmaz.
+    const store = () => (localStorage.getItem('hydron.remember') === '0' ? sessionStorage : localStorage);
+    const storage = {
+      getItem: (k) => localStorage.getItem(k) ?? sessionStorage.getItem(k),
+      setItem: (k, v) => { const s = store(); s.setItem(k, v); (s === localStorage ? sessionStorage : localStorage).removeItem(k); },
+      removeItem: (k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); },
+    };
+    this.sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storage } });
+    this.ready = new Promise((resolve) => {
+      this.sb.auth.onAuthStateChange((e, session) => {
+        const changed = session?.user?.id !== this.session?.user?.id;
+        this.session = session;
+        if (e === 'INITIAL_SESSION') resolve();
+        if (changed) this._load();
+        this.onAuth?.(!!session);
+      });
     });
     map.on('click', 'members', (e) => this._popup(e.features[0].properties.id));
     map.on('mouseenter', 'members', () => { map.getCanvas().style.cursor = 'pointer'; });
@@ -44,6 +56,9 @@ export class Account {
     if (error) throw error;
     return { needsConfirm: !data.session };
   }
+  setRemember(on) { localStorage.setItem('hydron.remember', on ? '1' : '0'); }
+  get remember() { return localStorage.getItem('hydron.remember') !== '0'; }
+
   async signIn(email, password) {
     const { error } = await this.sb.auth.signInWithPassword({ email, password });
     if (error) throw error;
@@ -224,6 +239,112 @@ function memberIcon(color) {
   return g.getImageData(0, 0, s, s);
 }
 
+
+/** Giriş / kayıt formu: hem Hesap sayfasında hem açılış ekranında kullanılır */
+export function renderAuthForm(root, acc, ui) {
+  const { toast, rerender } = ui;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const field = (label, type, name, auto, ph = '') => {
+    const w = el('label', 'acc-field');
+    w.append(el('span', null, label));
+    const i = el('input'); i.type = type; i.name = name; i.autocomplete = auto; i.placeholder = ph; i.required = true;
+    w.append(i);
+    return [w, i];
+  };
+  const mode = acc._mode || 'in';
+  const seg = el('div', 'segmented acc-seg');
+  for (const [k, lbl] of [['in', t('Giriş yap')], ['up', t('Kayıt ol')]]) {
+    const b = el('button', k === mode ? 'on' : '', lbl); b.type = 'button';
+    b.onclick = () => { acc._mode = k; rerender(); };
+    seg.append(b);
+  }
+  root.append(seg);
+  // Gerçek <form>: tarayıcı/telefon parola yöneticisi parolayı kaydetmeyi önerebilsin
+  const form = el('form', 'acc-formwrap');
+  form.method = 'post'; form.action = '#';
+  const box = el('div', 'list acc-form');
+  let name, boat;
+  if (mode === 'up') {
+    const [fn, n] = field(t('Ad soyad'), 'text', 'name', 'name'); name = n;
+    const [fb, b] = field(t('Tekne adı'), 'text', 'boat', 'off'); boat = b;
+    box.append(fn, fb);
+  }
+  const [fe, email] = field(t('E-posta'), 'email', 'email', 'username');
+  const [fp, pass] = field(t('Şifre'), 'password', 'password', mode === 'up' ? 'new-password' : 'current-password', t('En az 6 karakter'));
+  pass.minLength = 6;
+  box.append(fe, fp);
+  form.append(box);
+  const rem = el('label', 'acc-remember');
+  const cb = el('input'); cb.type = 'checkbox'; cb.checked = acc.remember;
+  rem.append(cb, el('span', null, t('Beni hatırla (otomatik giriş)')));
+  form.append(rem);
+  const go = el('button', 'acc-primary', mode === 'up' ? t('Kayıt ol') : t('Giriş yap')); go.type = 'submit';
+  form.append(go);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    go.disabled = true;
+    try {
+      acc.setRemember(cb.checked);
+      if (mode === 'up') {
+        if (!name.value.trim() || !boat.value.trim()) throw new Error(t('Ad soyad ve tekne adı gerekli'));
+        const r = await acc.signUp(email.value.trim(), pass.value, name.value.trim(), boat.value.trim());
+        if (r.needsConfirm) { acc._mode = 'in'; rerender(); }
+        toast(r.needsConfirm ? t('Kayıt alındı. E-postana gelen bağlantıyla hesabını onayla, sonra giriş yap.') : t('Hoş geldin!'), 6000);
+      } else {
+        await acc.signIn(email.value.trim(), pass.value);
+        toast(t('Giriş yapıldı'));
+      }
+    } catch (err) {
+      const m = err.message || String(err);
+      toast(/Invalid login/i.test(m) ? t('E-posta veya şifre hatalı') : /not confirmed/i.test(m) ? t('E-posta adresin henüz onaylanmadı') : /fetch/i.test(m) ? t('Sunucuya ulaşılamadı, internet bağlantını kontrol et') : m, 5000);
+    } finally { go.disabled = false; }
+  };
+  root.append(form);
+  if (mode === 'in') {
+    const fg = el('button', 'acc-link', t('Şifremi unuttum')); fg.type = 'button';
+    fg.onclick = async () => {
+      try {
+        if (!email.value.trim()) throw new Error(t('Önce e-posta adresini yaz'));
+        await acc.resetPassword(email.value.trim());
+        toast(t('Şifre sıfırlama bağlantısı gönderildi'), 4000);
+      } catch (err) { toast(err.message, 4000); }
+    };
+    root.append(fg);
+  }
+  root.append(el('p', 'lead acc-note', t('Konumun yalnızca sen paylaşımı açarsan ve yalnızca aynı gruptaki üyelere görünür.')));
+}
+
+/** Açılış ekranı: giriş yapılmadan uygulama kullanılamaz */
+export function mountAuthGate(acc, ui) {
+  if (!acc.configured) return;
+  const gate = document.createElement('div');
+  gate.className = 'auth-gate';
+  gate.setAttribute('role', 'dialog');
+  gate.setAttribute('aria-modal', 'true');
+  const card = document.createElement('div');
+  card.className = 'auth-card';
+  gate.append(card);
+  const render = () => {
+    card.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'auth-head';
+    head.innerHTML = '<span class="logo"></span><div><div class="auth-title">HYDRON</div><div class="auth-sub">NAVIGATION</div></div>';
+    card.append(head);
+    const intro = document.createElement('p');
+    intro.className = 'auth-intro';
+    intro.textContent = t('Devam etmek için giriş yap ya da ücretsiz hesap oluştur.');
+    card.append(intro);
+    renderAuthForm(card, acc, { ...ui, rerender: render });
+  };
+  const show = (on) => {
+    if (on && !gate.isConnected) { render(); document.body.append(gate); }
+    if (!on && gate.isConnected) gate.remove();
+  };
+  acc.ready.then(() => show(!acc.user));
+  const prev = acc.onAuth;
+  acc.onAuth = (signedIn) => { prev?.(signedIn); acc.ready.then(() => show(!signedIn)); };
+}
+
 /* ---------- Hesap sayfası (Ayarlar → Hesap) ---------- */
 export function renderAccountSheet(root, acc, ui) {
   const { h, toast, switchRow, rerender } = ui;
@@ -249,48 +370,7 @@ export function renderAccountSheet(root, acc, ui) {
   }
 
   if (!acc.user) {
-    const mode = acc._mode || 'in';
-    const seg = el('div', 'segmented acc-seg');
-    for (const [k, lbl] of [['in', t('Giriş yap')], ['up', t('Kayıt ol')]]) {
-      const b = el('button', k === mode ? 'on' : '', lbl); b.type = 'button';
-      b.onclick = () => { acc._mode = k; rerender(); };
-      seg.append(b);
-    }
-    root.append(seg);
-    const box = el('div', 'list acc-form');
-    const [fe, email] = field(t('E-posta'), 'email');
-    const [fp, pass] = field(t('Şifre'), 'password', '', t('En az 6 karakter'));
-    let name, boat;
-    if (mode === 'up') {
-      const [fn, n] = field(t('Ad soyad'), 'text'); name = n;
-      const [fb, b] = field(t('Tekne adı'), 'text'); boat = b;
-      pass.autocomplete = 'new-password';
-      box.append(fn, fb);
-    }
-    box.append(fe, fp);
-    root.append(box);
-    const go = el('button', 'acc-primary', mode === 'up' ? t('Kayıt ol') : t('Giriş yap')); go.type = 'button';
-    go.onclick = () => busy(go, async () => {
-      if (mode === 'up') {
-        if (!name.value.trim() || !boat.value.trim()) throw new Error(t('Ad soyad ve tekne adı gerekli'));
-        const r = await acc.signUp(email.value.trim(), pass.value, name.value.trim(), boat.value.trim());
-        toast(r.needsConfirm ? t('Kayıt alındı. E-postana gelen bağlantıyla hesabını onayla.') : t('Hoş geldin!'), 5000);
-      } else {
-        await acc.signIn(email.value.trim(), pass.value);
-        toast(t('Giriş yapıldı'));
-      }
-    });
-    root.append(go);
-    if (mode === 'in') {
-      const fg = el('button', 'acc-link', t('Şifremi unuttum')); fg.type = 'button';
-      fg.onclick = () => busy(fg, async () => {
-        if (!email.value.trim()) throw new Error(t('Önce e-posta adresini yaz'));
-        await acc.resetPassword(email.value.trim());
-        toast(t('Şifre sıfırlama bağlantısı gönderildi'), 4000);
-      });
-      root.append(fg);
-    }
-    root.append(el('p', 'lead acc-note', t('Konumun yalnızca sen paylaşımı açarsan ve yalnızca aynı gruptaki üyelere görünür.')));
+    renderAuthForm(root, acc, ui);
     return;
   }
 

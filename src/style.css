@@ -401,3 +401,19 @@ body.has-route-bar .maplibregl-ctrl-bottom-left, body.has-route-bar .maplibregl-
 .acc-gname { font-weight: 700; }
 .acc-code { font-family: ui-monospace, Menlo, monospace; font-weight: 700; letter-spacing: 1px; background: var(--fill); border: 1px solid var(--separator); border-radius: 8px; padding: 5px 8px; color: var(--text); }
 .acc-leave { color: #ff3b30; font-weight: 600; font-size: 14px; padding: 4px 6px; }
+
+/* Açılış giriş ekranı */
+.auth-gate { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: rgba(11, 37, 69, 0.55); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
+.auth-card { width: 100%; max-width: 400px; max-height: 100%; overflow-y: auto; background: var(--sheet-bg, rgba(255,255,255,.95)); border-radius: 24px; padding: 22px 18px 14px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+:root.dark .auth-card { background: rgba(28,28,30,.96); }
+.auth-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.auth-head .logo { width: 44px; height: 44px; }
+.auth-title { font-weight: 900; font-size: 22px; letter-spacing: 1px; color: var(--navy); line-height: 1; }
+:root.dark .auth-title { color: #fff; }
+.auth-sub { font-size: 11px; font-weight: 700; letter-spacing: 4px; color: var(--teal); }
+.auth-intro { color: var(--text-2); font-size: 14px; margin: 8px 2px 14px; }
+.acc-remember { display: flex; align-items: center; gap: 10px; padding: 2px 4px 14px; font-size: 14px; font-weight: 600; color: var(--text); }
+.acc-remember input { width: 20px; height: 20px; accent-color: var(--teal); }
+#toast { z-index: 1100; }

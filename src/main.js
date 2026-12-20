@@ -12,7 +12,7 @@ import * as AR from './autoroute.js';
 import { FlowLayer } from './wxlayer.js';
 import { FuelLayer } from './fuel.js';
 import { AisLayer } from './ais.js';
-import { Account, renderAccountSheet } from './account.js';
+import { Account, renderAccountSheet, mountAuthGate } from './account.js';
 import { fetchConditions, hourIndex, compass, level, LEVEL_COLORS } from './weather.js';
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -982,6 +982,7 @@ const account = new Account({
   onChange: () => { if (currentSheet === 'account' || currentSheet === 'settings') openSheet(currentSheet); },
 });
 if (map.isStyleLoaded()) account.addLayers(BASES[settings.base].dark);
+mountAuthGate(account, { h, toast, switchRow });
 
 /* ---------- AIS gemileri ---------- */
 const aisLayer = new AisLayer({ map, settings, getOwn: () => (fix ? { lngLat: fix.lngLat, sog: fix.sog, cog: fix.cog } : null) });
